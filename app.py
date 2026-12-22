@@ -2,12 +2,25 @@ import os, secrets, json
 from datetime import timedelta
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, abort
+from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 from models import connect, init_db
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
+production = os.environ.get("NEMAHAI_ENV", "development").lower() == "production"
+secret_key = os.environ.get("SECRET_KEY")
+if production and not secret_key:
+    raise RuntimeError("SECRET_KEY must be configured before production startup.")
+app.secret_key = secret_key or secrets.token_hex(32)
+app.config.update(
+    SECRET_KEY=app.secret_key,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=production,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+)
+csrf = CSRFProtect(app)
 
 def setting(key, default=""):
     with connect() as db:
@@ -29,12 +42,44 @@ def login_required(fn):
         return fn(*args, **kwargs)
     return wrapped
 
+def assigned_role_names(user_id, db=None):
+    if db is not None:
+        rows = db.execute(
+            "SELECT r.name FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?",
+            (user_id,)
+        ).fetchall()
+        return {row["name"] for row in rows}
+    with connect() as conn:
+        return assigned_role_names(user_id, conn)
+
 def roles(*allowed):
     def decorate(fn):
         @wraps(fn)
         def wrapped(*args, **kwargs):
-            if not session.get("user_id"): return redirect(url_for("login"))
-            if session.get("role") not in allowed: abort(403)
+            user_id = session.get("user_id")
+            if not user_id: return redirect(url_for("login"))
+            if not (assigned_role_names(user_id) & set(allowed)): abort(403)
+            return fn(*args, **kwargs)
+        return wrapped
+    return decorate
+
+def permissions_required(*required):
+    def decorate(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            user_id = session.get("user_id")
+            if not user_id: return redirect(url_for("login"))
+            placeholders = ",".join("?" for _ in required)
+            with connect() as db:
+                rows = db.execute(
+                    f"""SELECT DISTINCT p.code FROM user_roles ur
+                        JOIN role_permissions rp ON rp.role_id=ur.role_id
+                        JOIN permissions p ON p.id=rp.permission_id
+                        WHERE ur.user_id=? AND p.code IN ({placeholders})""",
+                    (user_id, *required)
+                ).fetchall()
+            granted = {row["code"] for row in rows}
+            if not set(required).issubset(granted): abort(403)
             return fn(*args, **kwargs)
         return wrapped
     return decorate
@@ -42,14 +87,14 @@ def roles(*allowed):
 def seed():
     init_db()
     with connect() as db:
-        if not db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+        if not db.execute("SELECT 1 FROM users LIMIT 1").fetchone() and (app.config.get("TESTING") or os.environ.get("NEMAHAI_ENABLE_DEMO_DATA") == "1"):
             db.execute("INSERT INTO students(student_id,first_name,last_name,programme) VALUES('NEM/2026/001','Amina','Mashauri','Diploma in Nursing')")
             sid=db.execute("SELECT id FROM students WHERE student_id='NEM/2026/001'").fetchone()["id"]
             for username, role in [("student1","Student"),("finance1","Finance"),("academic1","Academic"),("hod1","HOD"),("dev1","Developer")]:
                 db.execute("INSERT INTO users(username,password_hash,role,student_id) VALUES(?,?,?,?)",
                            (username,generate_password_hash("123456"),role,sid if role=="Student" else None))
         bootstrap_password=os.environ.get("NEMAHAI_SUPERADMIN_PASSWORD")
-        if bootstrap_password and not db.execute("SELECT 1 FROM users WHERE role='Super Admin' LIMIT 1").fetchone():
+        if bootstrap_password and len(bootstrap_password) >= 14 and not db.execute("SELECT 1 FROM users WHERE role='Super Admin' LIMIT 1").fetchone():
             db.execute("INSERT OR IGNORE INTO users(username,password_hash,role) VALUES(?,?,?)",
                        ("superadmin",generate_password_hash(bootstrap_password),"Super Admin"))
             user=db.execute("SELECT id FROM users WHERE username='superadmin'").fetchone()
@@ -69,8 +114,12 @@ def login():
     if request.method=="POST":
         with connect() as db: user=db.execute("SELECT * FROM users WHERE username=? AND active=1",(request.form.get("username",""),)).fetchone()
         if user and check_password_hash(user["password_hash"],request.form.get("password","")):
+            role_names = assigned_role_names(user["id"])
+            if not role_names:
+                flash("Akaunti haina role iliyoidhinishwa. Wasiliana na ICT.", "error")
+                return render_template("login.html"), 403
             session.clear(); session.permanent=True
-            session.update(user_id=user["id"],username=user["username"],role=user["role"],student_pk=user["student_id"],department_id=user["department_id"],staff_id=user["staff_id"])
+            session.update(user_id=user["id"],username=user["username"],role=user["role"],roles=sorted(role_names),student_pk=user["student_id"],department_id=user["department_id"],staff_id=user["staff_id"])
             audit("LOGIN"); return redirect(url_for("dashboard"))
         flash("Username au password si sahihi","error")
     return render_template("login.html")
@@ -149,6 +198,7 @@ def sandbox_payment(payload):
         return jsonify(ok=True,receipt_no=receipt,paid=paid,balance=invoice["amount"]-paid,student_balance=balance)
 
 @app.route("/api/nmb/callback",methods=["POST"])
+@csrf.exempt
 def nmb_callback():
     expected=os.environ.get("NMB_SANDBOX_TOKEN","")
     supplied=request.headers.get("X-Sandbox-Token","")
@@ -261,6 +311,7 @@ def link_user_role(db, user_id, role_name):
 
 @app.route("/admin/users", methods=["GET", "POST"])
 @roles("Super Admin", "Institution Owner", "System Administrator")
+@permissions_required("users.manage")
 def user_management():
     actor = session["role"]
     with connect() as db:
@@ -298,6 +349,7 @@ def user_management():
 
 @app.route("/admin/departments", methods=["GET", "POST"])
 @roles("Super Admin", "System Administrator")
+@permissions_required("departments.manage")
 def department_management():
     with connect() as db:
         if request.method == "POST":
@@ -318,6 +370,7 @@ def department_management():
 
 @app.route("/admin/departments/<int:department_id>/status", methods=["POST"])
 @roles("Super Admin", "System Administrator")
+@permissions_required("departments.manage")
 def department_status(department_id):
     status = request.form.get("status", "")
     if status not in ("Proposed", "Active", "Inactive"):
@@ -332,6 +385,7 @@ def department_status(department_id):
 
 @app.route("/admin/staff", methods=["GET", "POST"])
 @roles("Super Admin", "Institution Owner", "System Administrator", "HR Officer")
+@permissions_required("staff.manage")
 def staff_management():
     with connect() as db:
         departments = db.execute("SELECT id,code,name FROM departments WHERE status='Active' ORDER BY name").fetchall()
