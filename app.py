@@ -139,7 +139,12 @@ def sandbox_payment(payload):
         return jsonify(ok=True,receipt_no=receipt,paid=paid,balance=invoice["amount"]-paid,student_balance=balance)
 
 @app.route("/api/nmb/callback",methods=["POST"])
-def nmb_callback(): return sandbox_payment(request.get_json(silent=True) or request.form.to_dict())
+def nmb_callback():
+    expected=os.environ.get("NMB_SANDBOX_TOKEN","")
+    supplied=request.headers.get("X-Sandbox-Token","")
+    if not expected or not secrets.compare_digest(expected,supplied):
+        return jsonify(ok=False,error="Sandbox callback authentication failed. Configure NMB_SANDBOX_TOKEN."),401
+    return sandbox_payment(request.get_json(silent=True) or request.form.to_dict())
 
 @app.route("/sandbox/pay/<int:invoice_id>",methods=["POST"])
 @roles("Student","Finance","Developer")
