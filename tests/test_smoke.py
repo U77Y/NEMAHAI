@@ -250,4 +250,42 @@ class CMISEndToEnd(unittest.TestCase):
         self.login("student1")
         self.assertEqual(self.client.get("/admin/courses").status_code, 403)
 
+    def test_admission_links_student_to_active_course_fee(self):
+        self.make_user("course_admin", "Super Admin")
+        self.login("course_admin")
+        self.client.post("/admin/courses", data={"code":"BUS","name":"Diploma in Business","duration_years":"2"})
+        import models
+        with models.connect() as db:
+            course = db.execute("SELECT id FROM courses WHERE code='BUS'").fetchone()
+        self.client.post("/admin/courses/" + str(course["id"]) + "/fees", data={
+            "academic_year":"2026/2027","admission_fee":"100000","school_fee":"200000",
+            "tuition_fee":"700000","instalment_count":"4","activate":"yes"
+        })
+        self.client.post("/admin/courses/" + str(course["id"]) + "/status", data={"status":"Active"})
+        self.make_user("registrar_test", "Admissions / Registrar")
+        self.login("registrar_test")
+        response = self.client.post("/admin/students", data={
+            "first_name":"Neema","last_name":"Test","dob":"2002-01-01","phone":"0712345678",
+            "course_id":str(course["id"]),"study_year":"1","semester":"1","category":"Private"
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        with models.connect() as db:
+            student = db.execute("SELECT * FROM students WHERE first_name='Neema' AND last_name='Test'").fetchone()
+            self.assertEqual(student["student_id"].split("/")[2], "BUS")
+            self.assertEqual(student["course_id"], course["id"])
+            fee = db.execute("SELECT annual_fee FROM course_fee_structures WHERE id=?", (student["fee_structure_id"],)).fetchone()
+            self.assertEqual(fee["annual_fee"], 1000000)
+
+    def test_admission_rejects_course_without_active_fee(self):
+        self.make_user("registrar_test", "Admissions / Registrar")
+        self.login("registrar_test")
+        response = self.client.post("/admin/students", data={
+            "first_name":"Asha","last_name":"NoCourse","dob":"2002-01-01","phone":"0711111111",
+            "course_id":"999","study_year":"1","semester":"1"
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        import models
+        with models.connect() as db:
+            self.assertIsNone(db.execute("SELECT id FROM students WHERE first_name='Asha'").fetchone())
+
 if __name__=="__main__": unittest.main()
