@@ -182,12 +182,22 @@ def examination_rules():
 
 @app.route("/api/examinations/evaluate-mark", methods=["POST"])
 @roles("Examination Officer", "Lecturer")
-@permissions_required("exams.manage")
 def api_evaluate_mark():
+    # Exam Officers use exams.manage; lecturers use academic.manage.
+    with connect() as permission_db:
+        granted = permission_db.execute(
+            """SELECT DISTINCT p.code FROM user_roles ur
+               JOIN role_permissions rp ON rp.role_id=ur.role_id
+               JOIN permissions p ON p.id=rp.permission_id
+               WHERE ur.user_id=? AND p.code IN ('exams.manage','academic.manage')""",
+            (session["user_id"],)
+        ).fetchall()
+    if not {row["code"] for row in granted}:
+        abort(403)
     ensure_exam_rules_schema()
     with connect() as db:
         active = db.execute(
-            "SELECT config_json FROM examination_rule_versions WHERE active=1"
+            "SELECT config_json,version FROM examination_rule_versions WHERE active=1"
         ).fetchone()
     if not active:
         return {"ok": False, "error": "Exam Officer hajachapisha examination rules."}, 409
@@ -196,6 +206,4 @@ def api_evaluate_mark():
                                json.loads(active["config_json"]))
     except (AttributeError, ValueError) as exc:
         return {"ok": False, "error": str(exc)}, 400
-    return {"ok": True, "rules_version": db.execute(
-        "SELECT version FROM examination_rule_versions WHERE active=1"
-    ).fetchone()["version"], **result}
+    return {"ok": True, "rules_version": active["version"], **result}
