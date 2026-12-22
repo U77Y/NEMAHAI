@@ -19,6 +19,28 @@ class CMISEndToEnd(unittest.TestCase):
         except OSError: pass
     def login(self,user):
         return self.client.post("/login",data={"username":user,"password":"123456"},follow_redirects=True)
+
+    def test_legacy_users_table_migrates_department_columns(self):
+        import sqlite3, models
+        legacy = tempfile.NamedTemporaryFile(delete=False)
+        legacy.close()
+        conn = sqlite3.connect(legacy.name)
+        conn.execute("CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL,student_id INTEGER,active INTEGER DEFAULT 1)")
+        conn.commit()
+        conn.close()
+        original = models.DB_PATH
+        try:
+            models.DB_PATH = legacy.name
+            models.init_db()
+            with models.connect() as db:
+                columns = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+                self.assertIn("department_id", columns)
+                self.assertIn("staff_id", columns)
+                self.assertGreater(db.execute("SELECT COUNT(*) n FROM roles").fetchone()["n"], 0)
+        finally:
+            models.DB_PATH = original
+            os.unlink(legacy.name)
+
     def test_student_login_and_private_dashboard(self):
         r=self.login("student1")
         self.assertEqual(r.status_code,200)
