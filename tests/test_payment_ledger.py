@@ -86,6 +86,8 @@ class StudentPaymentLedgerTests(unittest.TestCase):
         self.assertEqual(create_invoice_bank("Other Fee"),"CRDB")
         self.assertEqual(create_invoice_bank("SUPP"),"CRDB")
         self.assertEqual(create_invoice_bank("Carry Fee"),"CRDB")
+        self.assertEqual(create_invoice_bank("Retake Fee"),"CRDB")
+        self.assertEqual(create_invoice_bank("Repeater Fee"),"CRDB")
         with self.assertRaises(ValueError): create_invoice_bank("Unknown Fee")
 
 
