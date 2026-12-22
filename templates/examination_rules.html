@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Examination Rules · Exam Officer</h1>
+<p>Weka institutional grading scale na GPA thresholds. Ukichapisha version mpya, mfumo utatumia rules hizo automatically; teachers hawabadilishi institutional rules.</p>
+{% if active %}
+<section class="card">
+  <b>Active version: {{active.version}}</b>
+  <p>Published: {{active.created_at}}</p>
+</section>
+{% else %}
+<section class="card"><b>No active rules.</b> Mfumo hautatoa automatic grade mpaka Exam Officer achapishe rules za kwanza.</section>
+{% endif %}
+<form class="card form" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Rules JSON
+    <textarea name="config_json" rows="18" required spellcheck="false">{{ current_json or '{
+  "grades": [
+    {"grade": "A", "min": 75, "max": 100, "points": 5},
+    {"grade": "B", "min": 65, "max": 74.99, "points": 4},
+    {"grade": "C", "min": 50, "max": 64.99, "points": 3},
+    {"grade": "D", "min": 40, "max": 49.99, "points": 2},
+    {"grade": "F", "min": 0, "max": 39.99, "points": 0}
+  ],
+  "gpa_outcomes": {"pass_min": 2.0, "supp_min": 1.5, "carry_min": 1.0}
+}' }}</textarea>
+  </label>
+  <label>Change note <input name="change_note" maxlength="500" placeholder="Reason for this rules version"></label>
+  <button type="submit">Validate & Publish New Version</button>
+</form>
+<h2>Rules history</h2>
+<table class="table">
+<thead><tr><th>Version</th><th>Status</th><th>Published</th><th>Change note</th></tr></thead>
+<tbody>{% for item in history %}
+<tr><td>{{item.version}}</td><td>{{'ACTIVE' if item.active else 'Archived'}}</td><td>{{item.created_at}}</td><td>{{item.change_note}}</td></tr>
+{% else %}<tr><td colspan="4">No published versions.</td></tr>{% endfor %}</tbody>
+</table>
+<p><b>Important:</b> hizi ni sample values za kuanzia tu. Hakikisha NEMAHAI imeidhinisha grading policy rasmi kabla ya kuzitumia kwa matokeo halisi.</p>
+{% endblock %}
