@@ -504,6 +504,7 @@ import catalog_routes  # registers additive P1 course catalogue routes
 import finance_routes  # registers encrypted NMB/CRDB finance configuration
 import bank_uat  # registers isolated internal bank UAT simulator
 from payment_ledger import ensure_payment_ledger_schema, process_student_payment, create_invoice_bank
+import examination_rules  # registers Exam Officer-managed, versioned rules engine
 
 if __name__=="__main__":
     seed()
