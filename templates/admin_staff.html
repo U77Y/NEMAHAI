@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% block content %}
 <h1>Staff & Lecturer Registry</h1><p>Register a staff profile first. A login account is optional and can be created during registration.</p>
-<section class="card"><h2>Register staff member / lecturer</h2><form method="post" class="form">
+<section class="card"><h2>Register staff member / lecturer</h2><form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <label>Staff number<input name="staff_no" required></label><label>First name<input name="first_name" required></label><label>Middle name<input name="middle_name"></label><label>Last name<input name="last_name" required></label>
 <label>Email<input type="email" name="email"></label><label>Phone<input name="phone"></label>
 <label>Department<select name="department_id"><option value="">Not assigned</option>{% for d in departments %}<option value="{{d.id}}">{{d.name}}</option>{% endfor %}</select></label>
