@@ -1,0 +1,33 @@
+{% extends 'base.html' %}{% block content %}
+<h1>Course Management & Fee Structures</h1>
+<p>Kila course ina fee structure yake. Fee version ya zamani haihaririwi; tengeneza version mpya kwa mwaka husika.</p>
+<section class="card"><h2>Add course / programme</h2>
+<form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label>Course code<input name="code" required maxlength="20" placeholder="NIT"></label>
+<label>Course name<input name="name" required placeholder="Diploma in Nursing"></label>
+<label>Duration (years)<input type="number" name="duration_years" min="1" max="8" value="1" required></label>
+<label>Description<input name="description"></label><button type="submit">ADD COURSE</button></form></section>
+<section class="card"><h2>Course catalogue</h2><div class="scroll"><table>
+<tr><th>Code</th><th>Course</th><th>Duration</th><th>Status</th><th>Active annual fee</th><th>Fee versions</th><th>Change status</th></tr>
+{% for c in courses %}<tr><td>{{c.code}}</td><td>{{c.name}}</td><td>{{c.duration_years}} year(s)</td><td>{{c.status}}</td>
+<td>{% if c.active_annual_fee is not none %}TZS {{'{:,}'.format(c.active_annual_fee)}} ({{c.fee_year}}){% else %}Not configured{% endif %}</td><td>{{c.fee_versions}}</td>
+<td><form method="post" action="{{url_for('update_course_status',course_id=c.id)}}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<select name="status">{% for s in ['Proposed','Active','Inactive'] %}<option {% if c.status==s %}selected{% endif %}>{{s}}</option>{% endfor %}</select><button type="submit">Save</button></form></td></tr>{% endfor %}
+</table></div></section>
+<section class="card"><h2>Add fee structure version</h2>{% for c in courses %}<details class="card"><summary>{{c.code}} — {{c.name}}</summary>
+<form method="post" class="form" action="{{url_for('create_course_fee_structure',course_id=c.id)}}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label>Academic year<input name="academic_year" required value="{{active_year}}"></label>
+<label>Admission fee (TZS)<input type="number" name="admission_fee" min="0" value="0" required></label>
+<label>School fee (TZS)<input type="number" name="school_fee" min="0" value="0" required></label>
+<label>Tuition fee (TZS)<input type="number" name="tuition_fee" min="0" value="0" required></label>
+<label>Number of instalments<input type="number" name="instalment_count" min="1" max="12" value="4" required></label>
+<label><input type="checkbox" name="activate" value="yes"> Activate this fee structure (retires previous active version for this course/year)</label>
+<button type="submit">SAVE FEE VERSION</button></form></details>{% endfor %}</section>
+<section class="card"><h2>Fee structure history</h2><div class="scroll"><table>
+<tr><th>Course</th><th>Year</th><th>Version</th><th>Admission</th><th>School</th><th>Tuition</th><th>Total</th><th>Instalments</th><th>Status</th></tr>
+{% for f in fee_rows %}<tr><td>{{f.course_code}} — {{f.course_name}}</td><td>{{f.academic_year}}</td><td>v{{f.version}}</td>
+<td>{{'{:,}'.format(f.admission_fee)}}</td><td>{{'{:,}'.format(f.school_fee)}}</td><td>{{'{:,}'.format(f.tuition_fee)}}</td>
+<td>{{'{:,}'.format(f.annual_fee)}}</td><td>{{f.instalment_count}}</td><td>{{f.status}}</td></tr>{% endfor %}
+</table></div></section>
+{% endblock %}
