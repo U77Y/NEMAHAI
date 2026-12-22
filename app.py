@@ -267,17 +267,18 @@ def user_management():
             role_name = request.form.get("role", "").strip()
             department_id = request.form.get("department_id") or None
             staff_id = request.form.get("staff_id") or None
+            student_id = request.form.get("student_id") or None
             allowed = SAFE_STAFF_ROLES + ["Student"]
             if actor == "Super Admin":
                 allowed += ["Institution Owner", "System Administrator"]
             elif actor == "Institution Owner":
                 allowed += ["System Administrator"]
-            if not username or len(password) < 10 or role_name not in allowed:
-                flash("Username, role halali na password yenye angalau herufi 10 vinahitajika.", "error")
+            if not username or len(password) < 10 or role_name not in allowed or (role_name == "Student" and not student_id):
+                flash("Username, role halali, password ya herufi 10+ na Student ID kwa student account vinahitajika.", "error")
             else:
                 try:
-                    cur = db.execute("INSERT INTO users(username,password_hash,role,department_id,staff_id) VALUES(?,?,?,?,?)",
-                                     (username, generate_password_hash(password), role_name, department_id, staff_id))
+                    cur = db.execute("INSERT INTO users(username,password_hash,role,department_id,staff_id,student_id) VALUES(?,?,?,?,?,?)",
+                                     (username, generate_password_hash(password), role_name, department_id, staff_id, student_id if role_name == "Student" else None))
                     link_user_role(db, cur.lastrowid, role_name)
                     audit("CREATE_USER", username, f"role={role_name}; department_id={department_id}",db=db)
                     flash("User account created successfully.", "success")
@@ -289,7 +290,8 @@ def user_management():
                               LEFT JOIN staff_profiles s ON s.id=u.staff_id ORDER BY u.id DESC""").fetchall()
         departments = db.execute("SELECT id,code,name,status FROM departments ORDER BY name").fetchall()
         staff = db.execute("SELECT id,staff_no,first_name,last_name FROM staff_profiles ORDER BY last_name").fetchall()
-    return render_template("admin_users.html", users=users, departments=departments, staff=staff, staff_roles=SAFE_STAFF_ROLES)
+        students = db.execute("SELECT id,student_id,first_name,last_name FROM students ORDER BY student_id").fetchall()
+    return render_template("admin_users.html", users=users, departments=departments, staff=staff, students=students, staff_roles=SAFE_STAFF_ROLES)
 
 @app.route("/admin/departments", methods=["GET", "POST"])
 @roles("Super Admin", "System Administrator")
