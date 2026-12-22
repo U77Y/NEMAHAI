@@ -94,6 +94,12 @@ def seed():
             for username, role in [("student1","Student"),("finance1","Finance"),("academic1","Academic"),("hod1","HOD"),("dev1","Developer")]:
                 db.execute("INSERT INTO users(username,password_hash,role,student_id) VALUES(?,?,?,?)",
                            (username,generate_password_hash("123456"),role,sid if role=="Student" else None))
+        # Synchronize demo and legacy accounts created after init_db().
+        for user in db.execute("SELECT id,role FROM users").fetchall():
+            role = db.execute("SELECT id FROM roles WHERE name=? OR code=?", (user["role"], user["role"])).fetchone()
+            if role:
+                db.execute("INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)", (user["id"], role["id"]))
+
         bootstrap_password=os.environ.get("NEMAHAI_SUPERADMIN_PASSWORD")
         if bootstrap_password and len(bootstrap_password) >= 14 and not db.execute("SELECT 1 FROM users WHERE role='Super Admin' LIMIT 1").fetchone():
             db.execute("INSERT OR IGNORE INTO users(username,password_hash,role) VALUES(?,?,?)",
