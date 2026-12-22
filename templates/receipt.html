@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<section class="card"><h1>Receipt</h1><p>Receipt No: {{receipt.receipt_no}}</p><p>Control Number: {{payment.control_number}}</p><p>Paid: {{money(payment.amount)}}</p><p>Balance: {{money(receipt.balance_after)}}</p><button onclick="window.print()">Print Receipt</button></section>{% endblock %}
