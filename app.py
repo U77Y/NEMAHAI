@@ -191,6 +191,14 @@ def create_invoice():
             if amount<=0:
                 flash("Weka kiasi halali","error")
                 return render_template("create_invoice.html",students=students),400
+            year=setting("academic_year")
+            active_invoice=db.execute("""SELECT invoice_no,control_number,amount,paid,bank_code
+                FROM invoices WHERE student_id=? AND academic_year=? AND semester=?
+                AND fee_type=? AND cancelled=0 AND paid<amount
+                ORDER BY id DESC LIMIT 1""",(sid,year,sem,fee)).fetchone()
+            if active_invoice:
+                flash(f"Control number iliyopo bado ina salio TZS {active_invoice['amount']-active_invoice['paid']:,}. Tumia namba hiyo hiyo: {active_invoice['control_number']} ({active_invoice['bank_code']}).","error")
+                return redirect(url_for("payments"))
             invoice=f"INV-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
             control=f"99436{secrets.randbelow(10**7):07d}"
             db.execute("""INSERT INTO invoices(invoice_no,control_number,student_id,academic_year,semester,
