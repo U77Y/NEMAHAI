@@ -23,13 +23,13 @@ def init_db():
   CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY,user_id INTEGER,username TEXT,role TEXT,action TEXT,target TEXT,details TEXT,ip TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE INDEX IF NOT EXISTS idx_invoice_student ON invoices(student_id);
   CREATE INDEX IF NOT EXISTS idx_staff_department ON staff_profiles(department_id);
-  CREATE INDEX IF NOT EXISTS idx_users_department ON users(department_id);
   CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
   """)
   # Safe additive migrations for databases created by earlier NEMAHAI versions.
   user_columns={r["name"] for r in d.execute("PRAGMA table_info(users)").fetchall()}
   for col,definition in [("department_id","INTEGER"),("staff_id","INTEGER")]:
    if col not in user_columns: d.execute(f"ALTER TABLE users ADD COLUMN {col} {definition}")
+  d.execute("CREATE INDEX IF NOT EXISTS idx_users_department ON users(department_id)")
   departments=[
    ("ADM","Administration / Principal's Office"),("REG","Admissions & Student Registry"),
    ("FIN","Finance & Accounting"),("HR","Human Resources"),("ACA","Academic Affairs"),
