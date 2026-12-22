@@ -125,7 +125,7 @@ def login():
         flash("Username au password si sahihi","error")
     return render_template("login.html")
 
-@app.route("/logout")
+@app.route("/logout",methods=["POST"])
 @login_required
 def logout():
     audit("LOGOUT"); session.clear(); return redirect(url_for("login"))
@@ -237,6 +237,7 @@ def exam_slip():
 
 @app.route("/settings/integrations",methods=["GET","POST"])
 @roles("Developer")
+@permissions_required("system.configure")
 def settings():
     keys=["nmb_mode","nmb_merchant_id","nmb_api_key","nmb_api_secret","nmb_account_number","nmb_callback_url","academic_year","active_semester","school_fee","annual_tuition"]
     if request.method=="POST":
@@ -250,12 +251,14 @@ def settings():
 
 @app.route("/settings/test-nmb",methods=["POST"])
 @roles("Developer")
+@permissions_required("system.configure")
 def test_nmb():
     if setting("nmb_mode","sandbox")=="sandbox": return jsonify(ok=True,status="Sandbox ready",message="Local simulator only; no live NMB connection verified.")
     return jsonify(ok=False,message="Official NMB API contract and credentials required."),400
 
 @app.route("/admin/students",methods=["GET","POST"])
 @roles("Finance","Academic","HOD","Developer")
+@permissions_required("students.manage")
 def students():
     with connect() as db:
         if request.method=="POST":
@@ -280,12 +283,14 @@ def requests_page():
 
 @app.route("/audit")
 @roles("HOD","Developer")
+@permissions_required("audit.view")
 def audit_page():
     with connect() as db: rows=db.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 500").fetchall()
     return render_template("reports.html",rows=rows,audit=True)
 
 @app.route("/reports")
 @roles("Finance","HOD","Developer")
+@permissions_required("reports.view")
 def reports():
     with connect() as db: rows=db.execute("SELECT s.student_id,s.first_name,s.last_name,s.programme,COALESCE(SUM(i.amount),0) invoiced,COALESCE(SUM(i.paid),0) paid,COALESCE(SUM(i.amount-i.paid),0) balance FROM students s LEFT JOIN invoices i ON i.student_id=s.id AND i.cancelled=0 GROUP BY s.id").fetchall()
     return render_template("reports.html",rows=rows)
