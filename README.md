@@ -57,3 +57,16 @@ Current internal routing rules:
 The simulator supports multiple instalments against one unchanged UAT control number, partial balances, closure at zero balance, rejection of overpayments and closed numbers, and duplicate transaction-reference protection. UAT database schema version 3 is additive and creates a verified SQLite backup before migration.
 
 **This simulator is not a bank API integration and does not certify NMB/CRDB UAT.** The production invoice/payment ledger and bank callback integration still require separate implementation, official bank API specifications, callback authentication/signature rules and end-to-end bank testing. Keep live mode disabled until those requirements are met.
+
+
+## Student invoice payment ledger (sandbox foundation)
+
+Student invoices now carry an additive `bank_code` field (schema migration version 4). New invoices route to NMB for Admission Fee, School Fee and Tuition; CRDB for Other Fee(s), SUPP, Carry Fee, Retake Fee and Repeater Fee. An outstanding invoice is reused instead of creating a second active control number for the same student, academic year, semester and fee type.
+
+The sandbox ledger applies each payment atomically (`BEGIN IMMEDIATE`), rejects duplicate transaction references, wrong-bank callbacks, overpayments, cancelled/closed control numbers, and simulated payments when the selected bank mode is `live`. Partial instalments keep the original control number until the invoice is fully paid. Payments, receipts, invoice balance/status and audit events are committed together.
+
+Sandbox callback authentication:
+- NMB: set `NMB_SANDBOX_TOKEN`; send it in `X-Sandbox-Token`.
+- CRDB: set `CRDB_SANDBOX_TOKEN`; send it in `X-Sandbox-Token`.
+
+Routes are `/api/nmb/callback` and `/api/crdb/callback`. These are development callback endpoints only. **No real bank API is connected or certified.** Keep bank mode on sandbox until official bank API documentation, credentials, callback signature rules, and bank UAT certification are complete.
