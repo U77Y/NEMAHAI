@@ -165,7 +165,10 @@ def sandbox_pay(invoice_id):
         if session["role"]=="Student" and invoice["student_id"]!=session["student_pk"]: abort(403)
         amount=int(request.form.get("amount",invoice["amount"]-invoice["paid"]))
     result=sandbox_payment({"control_number":invoice["control_number"],"amount":amount,"transaction_ref":"SBX-"+secrets.token_hex(8),"payer":session["username"]})
-    flash("Sandbox payment completed" if result[0].get_json().get("ok") else result[0].get_json().get("error"),"success")
+    response=result[0] if isinstance(result,tuple) else result
+    payload=response.get_json(silent=True) or {}
+    ok=bool(payload.get("ok"))
+    flash("Sandbox payment completed" if ok else payload.get("error","Sandbox payment failed"),"success" if ok else "error")
     return redirect(url_for("payments"))
 
 @app.route("/exam-slip")
