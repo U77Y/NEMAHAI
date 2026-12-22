@@ -73,5 +73,21 @@ def init_db():
   ]
   for code,desc in permission_defs:
    d.execute("INSERT OR IGNORE INTO permissions(code,description) VALUES(?,?)",(code,desc))
+  grants={
+   "SUPER_ADMIN":["users.manage","roles.assign","departments.manage","staff.manage","students.manage","finance.manage","academic.manage","exams.manage","reports.view","audit.view","system.configure"],
+   "OWNER":["users.manage","departments.manage","reports.view","audit.view"],
+   "SYS_ADMIN":["users.manage","roles.assign","departments.manage","staff.manage","audit.view"],
+   "REG":["students.manage"],"FIN":["finance.manage","reports.view"],"ACA":["academic.manage"],
+   "EXM":["exams.manage","reports.view"],"LECT":["academic.manage"],"HR":["staff.manage"],
+   "PRC":[],"STO":[],"LIB":[],"WEL":[],"ICT":["system.configure"],"QA":["reports.view"],
+   "STUDENT":[],"Developer":["system.configure","audit.view","reports.view"],
+   "Finance":["finance.manage","reports.view"],"Academic":["academic.manage"]
+  }
+  for role_code,codes in grants.items():
+   role_row=d.execute("SELECT id FROM roles WHERE code=?",(role_code,)).fetchone()
+   if role_row:
+    for perm_code in codes:
+     perm_row=d.execute("SELECT id FROM permissions WHERE code=?",(perm_code,)).fetchone()
+     if perm_row: d.execute("INSERT OR IGNORE INTO role_permissions(role_id,permission_id) VALUES(?,?)",(role_row["id"],perm_row["id"]))
   defaults={"academic_year":"2026/2027","active_semester":"1","school_fee":"150000","annual_tuition":"1000000","nmb_mode":"sandbox","nmb_callback_url":"/api/nmb/callback"}
   for k,v in defaults.items(): d.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",(k,v))
