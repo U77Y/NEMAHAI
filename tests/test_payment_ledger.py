@@ -64,6 +64,15 @@ class StudentPaymentLedgerTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT paid FROM invoices").fetchone()["paid"],0)
             self.assertEqual(db.execute("SELECT COUNT(*) n FROM payments").fetchone()["n"],0)
 
+    def test_live_mode_disables_simulated_payments(self):
+        with connect() as db:
+            db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('nmb_mode','live')")
+        result,status=self.pay(1000,"LIVE-BLOCK")
+        self.assertEqual(status,403)
+        self.assertIn("Live mode",result["error"])
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT paid FROM invoices").fetchone()["paid"],0)
+
     def test_wrong_bank_route_is_rejected(self):
         result,status=self.pay(1000,"WRONG-BANK","CRDB")
         self.assertEqual(status,409)
