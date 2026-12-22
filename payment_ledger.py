@@ -63,8 +63,22 @@ def process_student_payment(payload, expected_bank):
     if not control or not tx or len(tx) > 100 or amount <= 0:
         return {"ok": False, "error": "Control number, transaction reference and positive amount are required."}, 400
 
+    if expected_bank not in ("NMB", "CRDB"):
+        return {"ok": False, "error": "Unsupported bank route."}, 400
+
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        # Never accept simulated payments when the corresponding bank is configured for live mode.
+        legacy_mode = db.execute("SELECT value FROM settings WHERE key=?", (expected_bank.lower() + "_mode",)).fetchone()
+        if legacy_mode and legacy_mode["value"].lower() == "live":
+            return {"ok": False, "error": "Live mode is selected; sandbox payments are disabled."}, 403
+        integration_table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bank_integrations'"
+        ).fetchone()
+        if integration_table:
+            config = db.execute("SELECT mode FROM bank_integrations WHERE bank_code=?", (expected_bank,)).fetchone()
+            if config and config["mode"] == "live":
+                return {"ok": False, "error": "Live mode is selected; sandbox payments are disabled."}, 403
         invoice = db.execute(
             "SELECT * FROM invoices WHERE control_number=? AND cancelled=0", (control,)
         ).fetchone()
