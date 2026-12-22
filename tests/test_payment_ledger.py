@@ -32,8 +32,9 @@ class StudentPaymentLedgerTests(unittest.TestCase):
         except OSError: pass
 
     def pay(self, amount, ref, bank="NMB"):
-        return process_student_payment({"control_number":self.invoice["control_number"],
-            "amount":amount,"transaction_ref":ref,"payer":"UAT User"}, bank)
+        with app.test_request_context("/test-payment"):
+            return process_student_payment({"control_number":self.invoice["control_number"],
+                "amount":amount,"transaction_ref":ref,"payer":"UAT User"}, bank)
 
     def test_three_instalments_use_same_student_control_number_and_close(self):
         for amount, ref, expected in [(50000,"LEDGER-1",120000),(70000,"LEDGER-2",50000),(50000,"LEDGER-3",0)]:
