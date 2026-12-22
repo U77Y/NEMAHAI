@@ -152,6 +152,49 @@ class CMISEndToEnd(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SECRET_KEY must be configured", result.stderr)
 
+    def test_role_assignment_is_checked_against_database(self):
+        self.make_user("revoked_admin", "Super Admin")
+        self.login("revoked_admin")
+        import models
+        with models.connect() as db:
+            db.execute("DELETE FROM user_roles WHERE user_id=(SELECT id FROM users WHERE username='revoked_admin')")
+        self.assertEqual(self.client.get("/admin/users").status_code,403)
+
+    def test_permission_table_is_enforced(self):
+        self.make_user("restricted_admin", "Super Admin")
+        self.login("restricted_admin")
+        import models
+        with models.connect() as db:
+            db.execute("DELETE FROM role_permissions WHERE role_id=(SELECT id FROM roles WHERE name='Super Admin') AND permission_id=(SELECT id FROM permissions WHERE code='users.manage')")
+        self.assertEqual(self.client.get("/admin/users").status_code,403)
+
+    def test_audit_logs_are_append_only(self):
+        import models, sqlite3
+        with models.connect() as db:
+            db.execute("INSERT INTO audit_logs(username,role,action,target) VALUES('tester','Tester','TEST','record')")
+            row=db.execute("SELECT id FROM audit_logs WHERE target='record'").fetchone()
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE audit_logs SET target='changed' WHERE id=?",(row["id"],))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM audit_logs WHERE id=?",(row["id"],))
+
+    def test_csrf_rejects_post_without_token(self):
+        app.config["WTF_CSRF_ENABLED"]=True
+        try:
+            response=self.client.post("/login",data={"username":"student1","password":"123456"})
+            self.assertEqual(response.status_code,400)
+        finally:
+            app.config["WTF_CSRF_ENABLED"]=False
+
+    def test_production_requires_secret_key(self):
+        import subprocess, sys
+        env=os.environ.copy()
+        env["NEMAHAI_ENV"]="production"
+        env.pop("SECRET_KEY",None)
+        result=subprocess.run([sys.executable,"-c","import app"],env=env,capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("SECRET_KEY must be configured",result.stderr)
+
     def test_invoice_sandbox_payment_and_exam_slip(self):
         self.login("student1")
         r=self.client.post("/invoices/new",data={"fee_type":"School Fee"},follow_redirects=True)
