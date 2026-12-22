@@ -2,6 +2,7 @@ import os, tempfile, unittest
 os.environ["SECRET_KEY"]="test-secret-key"
 from app import app, seed
 from models import DB_PATH
+from werkzeug.security import generate_password_hash
 
 class CMISEndToEnd(unittest.TestCase):
     def setUp(self):
@@ -25,6 +26,62 @@ class CMISEndToEnd(unittest.TestCase):
     def test_role_access_control(self):
         self.login("student1")
         self.assertEqual(self.client.get("/settings/integrations").status_code,403)
+
+    def make_user(self, username, role):
+        import models
+        with models.connect() as db:
+            db.execute("INSERT INTO users(username,password_hash,role) VALUES(?,?,?)",
+                       (username, generate_password_hash("123456"), role))
+
+    def test_student_cannot_access_user_or_department_admin(self):
+        self.login("student1")
+        self.assertEqual(self.client.get("/admin/users").status_code, 403)
+        self.assertEqual(self.client.get("/admin/departments").status_code, 403)
+
+    def test_system_admin_cannot_create_privileged_account(self):
+        self.make_user("sysadmin_test", "System Administrator")
+        self.login("sysadmin_test")
+        response = self.client.post("/admin/users", data={
+            "username": "try_owner", "password": "LongPassword!2026",
+            "role": "Institution Owner"
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        import models
+        with models.connect() as db:
+            self.assertIsNone(db.execute("SELECT id FROM users WHERE username='try_owner'").fetchone())
+
+    def test_super_admin_can_create_normal_user(self):
+        self.make_user("superadmin_test", "Super Admin")
+        self.login("superadmin_test")
+        response = self.client.post("/admin/users", data={
+            "username": "lecturer_test", "password": "LongPassword!2026",
+            "role": "Lecturer"
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        import models
+        with models.connect() as db:
+            row = db.execute("SELECT role FROM users WHERE username='lecturer_test'").fetchone()
+            self.assertEqual(row["role"], "Lecturer")
+
+    def test_hr_can_register_staff_with_login(self):
+        self.make_user("hr_test", "HR Officer")
+        import models
+        with models.connect() as db:
+            dept = db.execute("SELECT id FROM departments ORDER BY id LIMIT 1").fetchone()
+            db.execute("UPDATE departments SET status='Active' WHERE id=?", (dept["id"],))
+        self.login("hr_test")
+        response = self.client.post("/admin/staff", data={
+            "staff_no": "NEM-STAFF-001", "first_name": "Test", "last_name": "Lecturer",
+            "position": "Lecturer", "department_id": str(dept["id"]),
+            "username": "lecturer_login", "password": "LongPassword!2026",
+            "account_role": "Lecturer"
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        with models.connect() as db:
+            row = db.execute("SELECT s.staff_no,u.username FROM staff_profiles s JOIN users u ON u.id=s.user_id WHERE s.staff_no='NEM-STAFF-001'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["username"], "lecturer_login")
+
     def test_invoice_sandbox_payment_and_exam_slip(self):
         self.login("student1")
         r=self.client.post("/invoices/new",data={"fee_type":"School Fee"},follow_redirects=True)
