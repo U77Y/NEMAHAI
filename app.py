@@ -449,6 +449,8 @@ def forbidden(e): return render_template("error.html",code=403,message="Huna ruh
 @app.errorhandler(404)
 def missing(e): return render_template("error.html",code=404,message="Ukurasa haujapatikana."),404
 
+import sys
+sys.modules.setdefault("app", sys.modules[__name__])
 import catalog_routes  # registers additive P1 course catalogue routes
 
 if __name__=="__main__":
