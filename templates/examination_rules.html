@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block content %}
 <h1>Examination Rules · Exam Officer</h1>
-<p>Weka institutional grading scale na GPA thresholds. Ukichapisha version mpya, mfumo utatumia rules hizo automatically; teachers hawabadilishi institutional rules.</p>
+<p>Weka institutional grading scale na GPA thresholds. Min ni inclusive; max ni exclusive, isipokuwa mwisho wa 100. Ukichapisha version mpya, mfumo utatumia rules hizo automatically; teachers hawabadilishi institutional rules.</p>
 {% if active %}
 <section class="card">
   <b>Active version: {{active.version}}</b>
@@ -16,10 +16,10 @@
     <textarea name="config_json" rows="18" required spellcheck="false">{{ current_json or '{
   "grades": [
     {"grade": "A", "min": 75, "max": 100, "points": 5},
-    {"grade": "B", "min": 65, "max": 74.99, "points": 4},
-    {"grade": "C", "min": 50, "max": 64.99, "points": 3},
-    {"grade": "D", "min": 40, "max": 49.99, "points": 2},
-    {"grade": "F", "min": 0, "max": 39.99, "points": 0}
+    {"grade": "B", "min": 65, "max": 75, "points": 4},
+    {"grade": "C", "min": 50, "max": 65, "points": 3},
+    {"grade": "D", "min": 40, "max": 50, "points": 2},
+    {"grade": "F", "min": 0, "max": 40, "points": 0}
   ],
   "gpa_outcomes": {"pass_min": 2.0, "supp_min": 1.5, "carry_min": 1.0}
 }' }}</textarea>
