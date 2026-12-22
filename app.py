@@ -46,10 +46,10 @@ def login_required(fn):
 def assigned_role_names(user_id, db=None):
     if db is not None:
         rows = db.execute(
-            "SELECT r.name FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?",
+            "SELECT r.name,r.code FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?",
             (user_id,)
         ).fetchall()
-        return {row["name"] for row in rows}
+        return {value for row in rows for value in (row["name"], row["code"])}
     with connect() as conn:
         return assigned_role_names(user_id, conn)
 
