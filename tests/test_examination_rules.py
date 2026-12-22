@@ -14,10 +14,10 @@ from examination_rules import ensure_exam_rules_schema, evaluate_mark, evaluate_
 VALID_RULES = {
     "grades": [
         {"grade": "A", "min": 75, "max": 100, "points": 5},
-        {"grade": "B", "min": 60, "max": 74.99, "points": 4},
-        {"grade": "C", "min": 45, "max": 59.99, "points": 3},
-        {"grade": "D", "min": 35, "max": 44.99, "points": 2},
-        {"grade": "F", "min": 0, "max": 34.99, "points": 0}
+        {"grade": "B", "min": 60, "max": 75, "points": 4},
+        {"grade": "C", "min": 45, "max": 60, "points": 3},
+        {"grade": "D", "min": 35, "max": 45, "points": 2},
+        {"grade": "F", "min": 0, "max": 35, "points": 0}
     ],
     "gpa_outcomes": {"pass_min": 2.0, "supp_min": 1.5, "carry_min": 1.0}
 }
