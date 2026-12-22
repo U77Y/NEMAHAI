@@ -51,7 +51,7 @@ class ExaminationRulesTests(unittest.TestCase):
                 (username, generate_password_hash("StrongPass!2026"), role)
             )
             role_row = db.execute(
-                "SELECT id FROM roles WHERE name=?", (role,)
+                "SELECT id FROM roles WHERE name=? OR code=?", (role, role)
             ).fetchone()
             db.execute(
                 "INSERT INTO user_roles(user_id,role_id) VALUES(?,?)",
