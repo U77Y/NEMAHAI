@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Bank UAT Simulator</h1>
+<p class="alert">TEST MODE ONLY — fake students and simulated money. This is not an NMB/CRDB connection and does not certify bank UAT.</p>
+<section class="card">
+  <h2>Create fake control number</h2>
+  <form method="post" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="create">
+    <label>Fake student name<input name="fake_student_name" maxlength="100" required placeholder="Juma Test"></label>
+    <label>Fee type<select name="fee_type" required>
+      <option value="Admission Fee">Admission Fee — NMB</option>
+      <option value="School Fee">School Fee — NMB</option>
+      <option value="Tuition">Tuition — NMB</option>
+      <option value="Other Fee">Other Fee — CRDB</option>
+      <option value="SUPP">SUPP — CRDB</option>
+      <option value="Carry Fee">Carry Fee — CRDB</option>
+    </select></label>
+    <label>Amount (TZS)<input type="number" name="amount" min="1" step="1" required></label>
+    <button type="submit">Create UAT control number</button>
+  </form>
+</section>
+<section class="card">
+  <h2>UAT control numbers</h2>
+  {% if cases %}
+  <div class="table-wrap"><table><thead><tr><th>Control Number</th><th>Fake Student</th><th>Fee / Bank</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th><th>Simulate payment</th></tr></thead><tbody>
+  {% for c in cases %}<tr>
+    <td>{{c.control_number}}</td><td>{{c.fake_student_name}}</td><td>{{c.fee_type}} / {{c.bank_code}}</td>
+    <td>{{money(c.amount)}}</td><td>{{money(c.paid)}}</td><td>{{money(c.amount-c.paid)}}</td><td>{{c.status}}</td>
+    <td>{% if c.status not in ['PAID','CLOSED'] %}<form method="post" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="pay">
+      <input type="hidden" name="case_id" value="{{c.id}}">
+      <input type="number" name="amount" min="1" max="{{c.amount-c.paid}}" required placeholder="Amount">
+      <input name="transaction_ref" maxlength="100" required placeholder="Unique test reference">
+      <button type="submit">Simulate</button>
+    </form>{% else %}Closed{% endif %}</td>
+  </tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p>No UAT cases yet.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>UAT event log</h2>
+  <div class="table-wrap"><table><thead><tr><th>Time</th><th>Control</th><th>Fake Student</th><th>Event</th><th>Reference</th><th>Amount</th><th>Balance</th><th>Result</th></tr></thead><tbody>
+  {% for e in events %}<tr><td>{{e.created_at}}</td><td>{{e.control_number}}</td><td>{{e.fake_student_name}}</td><td>{{e.event_type}}</td><td>{{e.transaction_ref or '—'}}</td><td>{{money(e.amount or 0)}}</td><td>{{money(e.balance_after)}}</td><td>{{e.message}}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}
