@@ -89,6 +89,20 @@ def init_db():
     for perm_code in codes:
      perm_row=d.execute("SELECT id FROM permissions WHERE code=?",(perm_code,)).fetchone()
      if perm_row: d.execute("INSERT OR IGNORE INTO role_permissions(role_id,permission_id) VALUES(?,?)",(role_row["id"],perm_row["id"]))
+  # Synchronize legacy role columns into the authoritative user-role mapping.
+  for user in d.execute("SELECT id,role FROM users").fetchall():
+   role_row=d.execute("SELECT id FROM roles WHERE name=? OR code=?",(user["role"],user["role"])).fetchone()
+   if role_row:
+    d.execute("INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)",(user["id"],role_row["id"]))
+  # Protect audit history against application-level UPDATE and DELETE operations.
+  d.executescript("""
+  CREATE TRIGGER IF NOT EXISTS audit_logs_no_update
+  BEFORE UPDATE ON audit_logs
+  BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS audit_logs_no_delete
+  BEFORE DELETE ON audit_logs
+  BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;
+  """)
   # Link every existing account to its database role (legacy role column remains for compatibility).
   for user in d.execute("SELECT id,role FROM users").fetchall():
    role_row=d.execute("SELECT id FROM roles WHERE name=? OR code=?",(user["role"],user["role"])).fetchone()
