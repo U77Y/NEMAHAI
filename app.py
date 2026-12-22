@@ -14,10 +14,13 @@ def setting(key, default=""):
         row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     return row["value"] if row else default
 
-def audit(action, target="", details=""):
-    with connect() as db:
-        db.execute("INSERT INTO audit_logs(user_id,username,role,action,target,details,ip) VALUES(?,?,?,?,?,?,?)",
-                   (session.get("user_id"), session.get("username","system"), session.get("role","system"), action, target, str(details), request.remote_addr))
+def audit(action, target="", details="", db=None):
+    values=(session.get("user_id"), session.get("username","system"), session.get("role","system"), action, target, str(details), request.remote_addr)
+    if db is not None:
+        db.execute("INSERT INTO audit_logs(user_id,username,role,action,target,details,ip) VALUES(?,?,?,?,?,?,?)", values)
+    else:
+        with connect() as audit_db:
+            audit_db.execute("INSERT INTO audit_logs(user_id,username,role,action,target,details,ip) VALUES(?,?,?,?,?,?,?)", values)
 
 def login_required(fn):
     @wraps(fn)
@@ -123,7 +126,7 @@ def create_invoice():
             control=f"99436{secrets.randbelow(10**7):07d}"
             db.execute("INSERT INTO invoices(invoice_no,control_number,student_id,academic_year,semester,description,fee_type,payment_mode,amount,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (invoice,control,sid,setting("academic_year"),sem,fee,fee,mode,amount,session["user_id"]))
-            audit("CREATE_INVOICE",student["student_id"],invoice); flash(f"Invoice {invoice}; Control Number {control}","success")
+            audit("CREATE_INVOICE",student["student_id"],invoice,db=db); flash(f"Invoice {invoice}; Control Number {control}","success")
             return redirect(url_for("payments"))
     return render_template("create_invoice.html",students=students)
 
@@ -142,7 +145,7 @@ def sandbox_payment(payload):
         balance=db.execute("SELECT COALESCE(SUM(amount-paid),0) n FROM invoices WHERE student_id=? AND cancelled=0",(invoice["student_id"],)).fetchone()["n"]
         pid=db.execute("SELECT id FROM payments WHERE transaction_ref=?",(tx,)).fetchone()["id"]
         receipt=f"RCT-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
-        db.execute("INSERT INTO receipts(receipt_no,payment_id,balance_after) VALUES(?,?,?)",(receipt,pid,balance)); audit("SANDBOX_PAYMENT",control,receipt)
+        db.execute("INSERT INTO receipts(receipt_no,payment_id,balance_after) VALUES(?,?,?)",(receipt,pid,balance)); audit("SANDBOX_PAYMENT",control,receipt,db=db)
         return jsonify(ok=True,receipt_no=receipt,paid=paid,balance=invoice["amount"]-paid,student_balance=balance)
 
 @app.route("/api/nmb/callback",methods=["POST"])
@@ -175,7 +178,7 @@ def exam_slip():
         if not exam:
             number=f"NEM-EX-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
             db.execute("INSERT INTO exam_numbers(student_id,academic_year,semester,exam_number,issued_by) VALUES(?,?,?,?,?)",(student["id"],e["year"],e["semester"],number,session["user_id"]))
-            exam=db.execute("SELECT * FROM exam_numbers WHERE student_id=? AND academic_year=? AND semester=?",(student["id"],e["year"],e["semester"])).fetchone(); audit("ISSUE_EXAM_NUMBER",student["student_id"],number)
+            exam=db.execute("SELECT * FROM exam_numbers WHERE student_id=? AND academic_year=? AND semester=?",(student["id"],e["year"],e["semester"])).fetchone(); audit("ISSUE_EXAM_NUMBER",student["student_id"],number,db=db)
     return render_template("exam_slip.html",student=student,exam=exam,eligibility=e)
 
 @app.route("/settings/integrations",methods=["GET","POST"])
@@ -187,7 +190,7 @@ def settings():
             for key in keys:
                 value=request.form.get(key)
                 if value: db.execute("INSERT INTO settings(key,value,updated_by) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by",(key,value,session["user_id"]))
-            audit("UPDATE_SETTINGS","integrations")
+            audit("UPDATE_SETTINGS","integrations",db=db)
         flash("Settings saved","success"); return redirect(url_for("settings"))
     return render_template("settings_integrations.html",vals={k:setting(k) for k in keys})
 
@@ -207,7 +210,7 @@ def students():
             if duplicate: flash("Possible duplicate: "+duplicate["student_id"],"error")
             else:
                 n=db.execute("SELECT COUNT(*) n FROM students WHERE student_id LIKE ?",(f"NEM/{__import__('datetime').datetime.now().year}/%",)).fetchone()["n"]+1; sid=f"NEM/{__import__('datetime').datetime.now().year}/{n:03d}"
-                db.execute("INSERT INTO students(student_id,first_name,middle_name,last_name,dob,phone,email,programme,study_year,semester,category,gender,address,guardian,admission_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(sid,f["first_name"],f.get("middle_name"),f["last_name"],f.get("dob"),f.get("phone"),f.get("email"),f["programme"],int(f.get("study_year",1)),int(f.get("semester",1)),f.get("category","Private"),f.get("gender"),f.get("address"),f.get("guardian"),f.get("admission_date"))); audit("REGISTER_STUDENT",sid); flash("Registered "+sid,"success")
+                db.execute("INSERT INTO students(student_id,first_name,middle_name,last_name,dob,phone,email,programme,study_year,semester,category,gender,address,guardian,admission_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(sid,f["first_name"],f.get("middle_name"),f["last_name"],f.get("dob"),f.get("phone"),f.get("email"),f["programme"],int(f.get("study_year",1)),int(f.get("semester",1)),f.get("category","Private"),f.get("gender"),f.get("address"),f.get("guardian"),f.get("admission_date"))); audit("REGISTER_STUDENT",sid,db=db); flash("Registered "+sid,"success")
         rows=db.execute("SELECT * FROM students ORDER BY id DESC").fetchall()
     return render_template("profile.html",student=None,students=rows)
 
@@ -217,7 +220,7 @@ def requests_page():
     if session["role"] not in ("Student","HOD","Developer"): abort(403)
     with connect() as db:
         if request.method=="POST" and session["role"]=="Student":
-            db.execute("INSERT INTO requests(student_id,request_type,details) VALUES(?,?,?)",(session["student_pk"],request.form["request_type"],request.form.get("details",""))); audit("SUBMIT_REQUEST",request.form["request_type"])
+            db.execute("INSERT INTO requests(student_id,request_type,details) VALUES(?,?,?)",(session["student_pk"],request.form["request_type"],request.form.get("details",""))); audit("SUBMIT_REQUEST",request.form["request_type"],db=db)
         rows=db.execute("SELECT * FROM requests WHERE student_id=? ORDER BY id DESC",(session["student_pk"],)).fetchall() if session["role"]=="Student" else db.execute("SELECT * FROM requests ORDER BY id DESC").fetchall()
     return render_template("requests.html",rows=rows)
 
@@ -276,7 +279,7 @@ def user_management():
                     cur = db.execute("INSERT INTO users(username,password_hash,role,department_id,staff_id) VALUES(?,?,?,?,?)",
                                      (username, generate_password_hash(password), role_name, department_id, staff_id))
                     link_user_role(db, cur.lastrowid, role_name)
-                    audit("CREATE_USER", username, f"role={role_name}; department_id={department_id}")
+                    audit("CREATE_USER", username, f"role={role_name}; department_id={department_id}",db=db)
                     flash("User account created successfully.", "success")
                 except Exception:
                     flash("Account haikuundwa. Hakikisha username haijatumika na department/staff ni sahihi.", "error")
@@ -301,7 +304,7 @@ def department_management():
                 try:
                     db.execute("INSERT INTO departments(code,name,description,status) VALUES(?,?,?,'Proposed')",
                                (code, name, request.form.get("description", "").strip()))
-                    audit("CREATE_DEPARTMENT", code, name)
+                    audit("CREATE_DEPARTMENT", code, name,db=db)
                     flash("Department added as Proposed. Confirm it with NEMAHAI before activating.", "success")
                 except Exception:
                     flash("Department code tayari ipo au taarifa si sahihi.", "error")
@@ -318,7 +321,7 @@ def department_status(department_id):
         dept = db.execute("SELECT * FROM departments WHERE id=?", (department_id,)).fetchone()
         if not dept: abort(404)
         db.execute("UPDATE departments SET status=? WHERE id=?", (status, department_id))
-        audit("UPDATE_DEPARTMENT_STATUS", dept["code"], f"{dept['status']} -> {status}")
+        audit("UPDATE_DEPARTMENT_STATUS", dept["code"], f"{dept['status']} -> {status}",db=db)
     flash("Department status updated.", "success")
     return redirect(url_for("department_management"))
 
@@ -360,7 +363,7 @@ def staff_management():
                     staff_row = db.execute("SELECT id FROM staff_profiles WHERE staff_no=?", (required[0],)).fetchone()
                     if user_id:
                         db.execute("UPDATE users SET staff_id=? WHERE id=?", (staff_row["id"], user_id))
-                    audit("REGISTER_STAFF", required[0], f"position={required[3]}; account={username or 'none'}")
+                    audit("REGISTER_STAFF", required[0], f"position={required[3]}; account={username or 'none'}",db=db)
                     flash("Staff profile registered.", "success")
                 except Exception:
                     if user_id: db.execute("DELETE FROM users WHERE id=?", (user_id,))
