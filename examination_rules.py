@@ -83,8 +83,8 @@ def validate_rules(config):
     if normalized[0]["min"] != 0 or normalized[-1]["max"] != 100:
         raise ValueError("Grading scale lazima ifunike marks zote 0 hadi 100.")
     for previous, current in zip(normalized, normalized[1:]):
-        if current["min"] <= previous["max"]:
-            raise ValueError("Grade ranges hazipaswi ku-overlap.")
+        if current["min"] != previous["max"]:
+            raise ValueError("Grade ranges lazima ziungane bila overlap au gap; max ya kila range isipokuwa ya mwisho ni exclusive.")
     outcomes = config.get("gpa_outcomes", {})
     try:
         pass_min = float(outcomes["pass_min"])
@@ -112,7 +112,8 @@ def evaluate_mark(mark, config):
         raise ValueError("Mark lazima iwe kati ya 0 na 100.")
     rules = validate_rules(config)
     for grade in rules["grades"]:
-        if grade["min"] <= score <= grade["max"]:
+        is_last = grade is rules["grades"][-1]
+        if grade["min"] <= score and (score <= grade["max"] if is_last else score < grade["max"]):
             return {"mark": score, "grade": grade["grade"], "points": grade["points"]}
     raise ValueError("Hakuna grade inayolingana na mark hii.")
 
