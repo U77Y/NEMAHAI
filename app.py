@@ -168,41 +168,45 @@ def payments():
 @login_required
 def create_invoice():
     if session["role"] not in ("Student","Finance"): abort(403)
+    ensure_payment_ledger_schema()
     with connect() as db:
         students=db.execute("SELECT * FROM students ORDER BY student_id").fetchall()
         if request.method=="POST":
             sid=session["student_pk"] if session["role"]=="Student" else int(request.form["student_id"])
             student=db.execute("SELECT * FROM students WHERE id=?",(sid,)).fetchone()
-            fee=request.form.get("fee_type","School Fee"); sem=int(setting("active_semester","1"))
-            if fee=="School Fee": amount=int(setting("school_fee","150000")); mode="EXACT"
-            elif fee=="Tuition": amount=int(int(setting("annual_tuition","1000000"))*{1:.5,2:.3,3:.2}[sem]); mode="PARTIAL"
-            else: amount=int(request.form.get("amount",0)); mode="EXACT" if fee in ("Carry Fee","Retake Fee","Repeater Fee") else "PARTIAL"
-            if amount<=0: flash("Weka kiasi halali","error"); return render_template("create_invoice.html",students=students)
+            if not student: abort(404)
+            fee=request.form.get("fee_type","School Fee").strip()
+            sem=int(setting("active_semester","1"))
+            if fee=="School Fee": amount=int(setting("school_fee","150000"))
+            elif fee=="Tuition":
+                amount=int(int(setting("annual_tuition","1000000"))*{1:.5,2:.3,3:.2}.get(sem,0))
+            else:
+                try: amount=int(request.form.get("amount",0))
+                except ValueError: amount=0
+            try: bank_code=create_invoice_bank(fee)
+            except ValueError:
+                flash("Aina hii ya ada haina bank routing iliyowekwa.","error")
+                return render_template("create_invoice.html",students=students),400
+            mode="PARTIAL"
+            if amount<=0:
+                flash("Weka kiasi halali","error")
+                return render_template("create_invoice.html",students=students),400
             invoice=f"INV-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
             control=f"99436{secrets.randbelow(10**7):07d}"
-            db.execute("INSERT INTO invoices(invoice_no,control_number,student_id,academic_year,semester,description,fee_type,payment_mode,amount,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                       (invoice,control,sid,setting("academic_year"),sem,fee,fee,mode,amount,session["user_id"]))
-            audit("CREATE_INVOICE",student["student_id"],invoice,db=db); flash(f"Invoice {invoice}; Control Number {control}","success")
+            db.execute("""INSERT INTO invoices(invoice_no,control_number,student_id,academic_year,semester,
+                description,fee_type,payment_mode,amount,created_by,bank_code)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (invoice,control,sid,setting("academic_year"),sem,fee,fee,mode,amount,session["user_id"],bank_code))
+            audit("CREATE_INVOICE",student["student_id"],
+                  f"{invoice}; bank={bank_code}; control_number={control}; amount={amount}; mode={mode}",db=db)
+            flash(f"Invoice {invoice}; Control Number {control}; Bank {bank_code}","success")
             return redirect(url_for("payments"))
     return render_template("create_invoice.html",students=students)
 
-def sandbox_payment(payload):
-    if setting("nmb_mode","sandbox")!="sandbox": return jsonify(ok=False,error="Live NMB signature verification is not configured."),401
-    control=str(payload.get("control_number","")); amount=int(payload.get("amount",0) or 0); tx=str(payload.get("transaction_ref") or secrets.token_hex(12))
-    with connect() as db:
-        invoice=db.execute("SELECT * FROM invoices WHERE control_number=? AND cancelled=0",(control,)).fetchone()
-        if not invoice: return jsonify(ok=False,error="Unknown control number"),404
-        if db.execute("SELECT 1 FROM payments WHERE transaction_ref=?",(tx,)).fetchone(): return jsonify(ok=False,error="Duplicate transaction"),409
-        due=invoice["amount"]-invoice["paid"]
-        if amount<=0 or amount>due or (invoice["payment_mode"]=="EXACT" and amount!=due): return jsonify(ok=False,error="Invalid amount or EXACT invoice"),400
-        db.execute("INSERT INTO payments(transaction_ref,invoice_id,control_number,amount,payer,method,paid_at,verified_by,raw_payload) VALUES(?,?,?,?,?,?,?,?,?)",
-                   (tx,invoice["id"],control,amount,payload.get("payer",""),payload.get("method","NMB Sandbox"),payload.get("paid_at") or __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),"SANDBOX",json.dumps(payload)))
-        paid=invoice["paid"]+amount; db.execute("UPDATE invoices SET paid=?,status=? WHERE id=?",(paid,"Paid" if paid==invoice["amount"] else "Partially Paid",invoice["id"]))
-        balance=db.execute("SELECT COALESCE(SUM(amount-paid),0) n FROM invoices WHERE student_id=? AND cancelled=0",(invoice["student_id"],)).fetchone()["n"]
-        pid=db.execute("SELECT id FROM payments WHERE transaction_ref=?",(tx,)).fetchone()["id"]
-        receipt=f"RCT-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
-        db.execute("INSERT INTO receipts(receipt_no,payment_id,balance_after) VALUES(?,?,?)",(receipt,pid,balance)); audit("SANDBOX_PAYMENT",control,receipt,db=db)
-        return jsonify(ok=True,receipt_no=receipt,paid=paid,balance=invoice["amount"]-paid,student_balance=balance)
+def sandbox_payment(payload, bank_code="NMB"):
+    ensure_payment_ledger_schema()
+    result, status = process_student_payment(payload, bank_code)
+    return jsonify(result), status
 
 @app.route("/api/nmb/callback",methods=["POST"])
 @csrf.exempt
@@ -211,7 +215,16 @@ def nmb_callback():
     supplied=request.headers.get("X-Sandbox-Token","")
     if not expected or not secrets.compare_digest(expected,supplied):
         return jsonify(ok=False,error="Sandbox callback authentication failed. Configure NMB_SANDBOX_TOKEN."),401
-    return sandbox_payment(request.get_json(silent=True) or request.form.to_dict())
+    return sandbox_payment(request.get_json(silent=True) or request.form.to_dict(), "NMB")
+
+@app.route("/api/crdb/callback",methods=["POST"])
+@csrf.exempt
+def crdb_callback():
+    expected=os.environ.get("CRDB_SANDBOX_TOKEN","")
+    supplied=request.headers.get("X-Sandbox-Token","")
+    if not expected or not secrets.compare_digest(expected,supplied):
+        return jsonify(ok=False,error="Sandbox callback authentication failed. Configure CRDB_SANDBOX_TOKEN."),401
+    return sandbox_payment(request.get_json(silent=True) or request.form.to_dict(), "CRDB")
 
 @app.route("/sandbox/pay/<int:invoice_id>",methods=["POST"])
 @roles("Student","Finance","Developer")
@@ -221,7 +234,7 @@ def sandbox_pay(invoice_id):
         if not invoice: abort(404)
         if session["role"]=="Student" and invoice["student_id"]!=session["student_pk"]: abort(403)
         amount=int(request.form.get("amount",invoice["amount"]-invoice["paid"]))
-    result=sandbox_payment({"control_number":invoice["control_number"],"amount":amount,"transaction_ref":"SBX-"+secrets.token_hex(8),"payer":session["username"]})
+    result=sandbox_payment({"control_number":invoice["control_number"],"amount":amount,"transaction_ref":"SBX-"+secrets.token_hex(8),"payer":session["username"]}, invoice["bank_code"])
     response=result[0] if isinstance(result,tuple) else result
     payload=response.get_json(silent=True) or {}
     ok=bool(payload.get("ok"))
@@ -482,6 +495,7 @@ sys.modules.setdefault("app", sys.modules[__name__])
 import catalog_routes  # registers additive P1 course catalogue routes
 import finance_routes  # registers encrypted NMB/CRDB finance configuration
 import bank_uat  # registers isolated internal bank UAT simulator
+from payment_ledger import ensure_payment_ledger_schema, process_student_payment, create_invoice_bank
 
 if __name__=="__main__":
     seed()
