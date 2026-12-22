@@ -209,4 +209,45 @@ class CMISEndToEnd(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         self.assertIn(b"Exam Number",r.data)
 
+    def test_course_fee_versions_are_preserved(self):
+        self.make_user("course_admin", "Super Admin")
+        self.login("course_admin")
+        response = self.client.post("/admin/courses", data={
+            "code": "NIT", "name": "Diploma in Information Technology",
+            "duration_years": "3", "description": "Test programme"
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        import models
+        with models.connect() as db:
+            course = db.execute("SELECT * FROM courses WHERE code='NIT'").fetchone()
+        self.assertIsNotNone(course)
+        path = "/admin/courses/" + str(course["id"]) + "/fees"
+        first = self.client.post(path, data={
+            "academic_year": "2026/2027", "admission_fee": "170000",
+            "school_fee": "300000", "tuition_fee": "1400000",
+            "instalment_count": "4", "activate": "yes"
+        }, follow_redirects=True)
+        self.assertEqual(first.status_code, 200)
+        second = self.client.post(path, data={
+            "academic_year": "2026/2027", "admission_fee": "180000",
+            "school_fee": "320000", "tuition_fee": "1500000",
+            "instalment_count": "5", "activate": "yes"
+        }, follow_redirects=True)
+        self.assertEqual(second.status_code, 200)
+        with models.connect() as db:
+            rows = db.execute("SELECT version,annual_fee,status FROM course_fee_structures WHERE course_id=? ORDER BY version", (course["id"],)).fetchall()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["annual_fee"], 1870000)
+            self.assertEqual(rows[0]["status"], "Retired")
+            self.assertEqual(rows[1]["annual_fee"], 2000000)
+            self.assertEqual(rows[1]["status"], "Active")
+            self.assertEqual(db.execute("SELECT COUNT(*) n FROM schema_migrations WHERE version=1").fetchone()["n"], 1)
+        backup_dir = os.environ.get("NEMAHAI_BACKUP_DIR", str(models.DB_PATH) + ".backups")
+        self.assertTrue(os.path.isdir(backup_dir))
+        self.assertTrue(any(name.startswith("pre-course-catalog-v1-") for name in os.listdir(backup_dir)))
+
+    def test_student_cannot_manage_courses(self):
+        self.login("student1")
+        self.assertEqual(self.client.get("/admin/courses").status_code, 403)
+
 if __name__=="__main__": unittest.main()
