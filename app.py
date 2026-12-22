@@ -263,19 +263,47 @@ def test_nmb():
     return jsonify(ok=False,message="Official NMB API contract and credentials required."),400
 
 @app.route("/admin/students",methods=["GET","POST"])
-@roles("Finance","Academic","HOD","Developer")
+@roles("Super Admin","System Administrator","Admissions / Registrar","Finance","Academic","HOD","Developer")
 @permissions_required("students.manage")
 def students():
+    catalog_routes.ensure_catalog_schema()
     with connect() as db:
+        active_courses=db.execute("""
+            SELECT c.id,c.code,c.name,f.id fee_structure_id,f.annual_fee
+            FROM courses c JOIN course_fee_structures f ON f.course_id=c.id
+            WHERE c.status='Active' AND f.status='Active' AND f.academic_year=?
+            ORDER BY c.name
+        """,(setting("academic_year"),)).fetchall()
         if request.method=="POST":
             f=request.form
             duplicate=db.execute("SELECT * FROM students WHERE lower(first_name)=lower(?) AND lower(last_name)=lower(?) AND dob=? AND phone=?",(f["first_name"],f["last_name"],f.get("dob"),f.get("phone"))).fetchone()
-            if duplicate: flash("Possible duplicate: "+duplicate["student_id"],"error")
+            course=next((c for c in active_courses if str(c["id"])==f.get("course_id")),None)
+            if duplicate:
+                flash("Possible duplicate: "+duplicate["student_id"],"error")
+            elif not course:
+                flash("Chagua course yenye fee structure Active kwa academic year hii kabla ya admission.","error")
             else:
-                n=db.execute("SELECT COUNT(*) n FROM students WHERE student_id LIKE ?",(f"NEM/{__import__('datetime').datetime.now().year}/%",)).fetchone()["n"]+1; sid=f"NEM/{__import__('datetime').datetime.now().year}/{n:03d}"
-                db.execute("INSERT INTO students(student_id,first_name,middle_name,last_name,dob,phone,email,programme,study_year,semester,category,gender,address,guardian,admission_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(sid,f["first_name"],f.get("middle_name"),f["last_name"],f.get("dob"),f.get("phone"),f.get("email"),f["programme"],int(f.get("study_year",1)),int(f.get("semester",1)),f.get("category","Private"),f.get("gender"),f.get("address"),f.get("guardian"),f.get("admission_date"))); audit("REGISTER_STUDENT",sid,db=db); flash("Registered "+sid,"success")
-        rows=db.execute("SELECT * FROM students ORDER BY id DESC").fetchall()
-    return render_template("profile.html",student=None,students=rows)
+                year=__import__('datetime').datetime.now().year
+                prefix=setting("student_id_prefix","NEM").strip().upper() or "NEM"
+                pattern=f"{prefix}/{year}/{course['code']}/%"
+                n=db.execute("SELECT COUNT(*) n FROM students WHERE student_id LIKE ?",(pattern,)).fetchone()["n"]+1
+                sid=f"{prefix}/{year}/{course['code']}/{n:03d}"
+                db.execute("""INSERT INTO students(
+                    student_id,first_name,middle_name,last_name,dob,phone,email,programme,
+                    study_year,semester,category,gender,address,guardian,admission_date,
+                    course_id,fee_structure_id
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (sid,f["first_name"],f.get("middle_name"),f["last_name"],f.get("dob"),f.get("phone"),
+                 f.get("email"),course["name"],int(f.get("study_year",1)),int(f.get("semester",1)),
+                 f.get("category","Private"),f.get("gender"),f.get("address"),f.get("guardian"),
+                 f.get("admission_date"),course["id"],course["fee_structure_id"]))
+                audit("REGISTER_STUDENT",sid,f"course={course['code']}; fee_structure_id={course['fee_structure_id']}",db=db)
+                flash("Registered "+sid,"success")
+        rows=db.execute("""SELECT s.*,c.code course_code,c.name course_name,f.annual_fee
+                           FROM students s LEFT JOIN courses c ON c.id=s.course_id
+                           LEFT JOIN course_fee_structures f ON f.id=s.fee_structure_id
+                           ORDER BY s.id DESC""").fetchall()
+    return render_template("profile.html",student=None,students=rows,courses=active_courses)
 
 @app.route("/requests",methods=["GET","POST"])
 @login_required
