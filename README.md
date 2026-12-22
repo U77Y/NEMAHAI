@@ -23,3 +23,24 @@ Role-based login, student registry with duplicate warning, academic year/semeste
 
 ## Not yet production-complete
 The current baseline is not the full institutional SIMS yet. Complete course catalogue/registration, academic result entry and approval, detailed receipt browsing/printing, fee carry-forward/credit allocation, NACTVET/NHIF integrations, accommodation, HR, procurement, stores, library, graduation/clearance workflows, encrypted API-secret storage, CSRF protection, full test suite and production deployment controls still require implementation and verification.
+
+## Secure bank configuration (foundation)
+
+The Admin area now has **Finance → Bank Configuration** for NMB and CRDB. Bank credentials (Merchant ID, API Key, API Secret and account number) are encrypted at rest with Fernet. Secret fields are write-only and are not returned to the browser. Base URL and callback URL must use HTTPS.
+
+Generate a key once on the Ubuntu server:
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+Set it as an environment variable before starting the app:
+```bash
+export NEMAHAI_CREDENTIALS_KEY='PASTE_GENERATED_KEY_HERE'
+```
+On Windows PowerShell:
+```powershell
+$env:NEMAHAI_CREDENTIALS_KEY = "PASTE_GENERATED_KEY_HERE"
+```
+
+**Important:** keep this key outside GitHub and the database, store a protected offline backup, and use the same key after every restart. If the key is lost, encrypted credentials cannot be recovered. Do not paste real bank credentials into GitHub, Colab notebooks, or chat.
+
+This is configuration storage only. It does **not** connect to NMB/CRDB, verify bank signatures, create real control numbers, or accept live payments. Live mode must remain unused until the official bank API specifications, credentials, callback authentication/signature verification, idempotency rules and end-to-end bank testing are completed.
