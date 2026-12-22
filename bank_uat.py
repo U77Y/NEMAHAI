@@ -21,6 +21,8 @@ ROUTING = {
     "SUPP FEE": "CRDB",
     "CARRY": "CRDB",
     "CARRY FEE": "CRDB",
+    "RETAKE FEE": "CRDB",
+    "REPEATER FEE": "CRDB",
 }
 
 
