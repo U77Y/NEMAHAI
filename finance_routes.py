@@ -58,6 +58,9 @@ def ensure_finance_schema():
             source.close()
 
     with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY, name TEXT NOT NULL,
+            applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS bank_integrations (
             bank_code TEXT PRIMARY KEY CHECK(bank_code IN ('NMB','CRDB')),
             mode TEXT NOT NULL DEFAULT 'sandbox' CHECK(mode IN ('sandbox','live')),
