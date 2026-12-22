@@ -1,0 +1,25 @@
+# NEMAHAI CMIS
+
+Mobile-first full-stack College Management Information System using Flask, SQLite, HTML, CSS and JavaScript.
+
+## Run
+```bash
+python -m venv .venv
+# Windows: .venv\\Scripts\\activate
+# Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+Open http://127.0.0.1:5000.
+
+## Demo accounts
+All use password `123456`: student1, finance1, academic1, hod1, dev1.
+
+## Payment integration status
+The sandbox callback simulates payment confirmation. It is not connected to NMB and does not validate a real bank signature. Do not expose sandbox mode publicly or use it to record real funds. Live NMB integration requires the official API endpoint, credentials, callback contract and signature-verification specification from NMB. Change demo passwords and configure a persistent strong SECRET_KEY before deployment.
+
+## Implemented baseline
+Role-based login, student registry with duplicate warning, academic year/semester and fee settings, School Fee and 50/30/20 tuition invoice creation, partial/exact invoice modes, sandbox payment processing, receipt records, exam eligibility and exam slip, finance summary reports, student requests, developer integration settings and audit logging.
+
+## Not yet production-complete
+The current baseline is not the full institutional SIMS yet. Complete course catalogue/registration, academic result entry and approval, detailed receipt browsing/printing, fee carry-forward/credit allocation, NACTVET/NHIF integrations, accommodation, HR, procurement, stores, library, graduation/clearance workflows, encrypted API-secret storage, CSRF protection, full test suite and production deployment controls still require implementation and verification.
