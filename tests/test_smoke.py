@@ -203,6 +203,7 @@ class CMISEndToEnd(unittest.TestCase):
         with models.connect() as db:
             inv=db.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 1").fetchone()
         self.assertIsNotNone(inv)
+        self.assertEqual(inv["bank_code"], "NMB")
         r=self.client.post(f"/sandbox/pay/{inv['id']}",data={"amount":inv["amount"]},follow_redirects=True)
         self.assertEqual(r.status_code,200)
         r=self.client.get("/exam-slip")
