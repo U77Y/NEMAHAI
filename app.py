@@ -1,0 +1,237 @@
+import os, secrets
+from datetime import timedelta
+from functools import wraps
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, abort
+from werkzeug.security import generate_password_hash, check_password_hash
+from models import connect, init_db
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
+
+def setting(key, default=""):
+    with connect() as db:
+        row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+def audit(action, target="", details=""):
+    with connect() as db:
+        db.execute("INSERT INTO audit_logs(user_id,username,role,action,target,details,ip) VALUES(?,?,?,?,?,?,?)",
+                   (session.get("user_id"), session.get("username","system"), session.get("role","system"), action, target, str(details), request.remote_addr))
+
+def login_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if not session.get("user_id"): return redirect(url_for("login"))
+        return fn(*args, **kwargs)
+    return wrapped
+
+def roles(*allowed):
+    def decorate(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            if not session.get("user_id"): return redirect(url_for("login"))
+            if session.get("role") not in allowed: abort(403)
+            return fn(*args, **kwargs)
+        return wrapped
+    return decorate
+
+def seed():
+    init_db()
+    with connect() as db:
+        if not db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            db.execute("INSERT INTO students(student_id,first_name,last_name,programme) VALUES('NEM/2026/001','Amina','Mashauri','Diploma in Nursing')")
+            sid=db.execute("SELECT id FROM students WHERE student_id='NEM/2026/001'").fetchone()["id"]
+            for username, role in [("student1","Student"),("finance1","Finance"),("academic1","Academic"),("hod1","HOD"),("dev1","Developer")]:
+                db.execute("INSERT INTO users(username,password_hash,role,student_id) VALUES(?,?,?,?)",
+                           (username,generate_password_hash("123456"),role,sid if role=="Student" else None))
+
+@app.context_processor
+def common():
+    return {"active_year":setting("academic_year"),"active_semester":setting("active_semester"),
+            "money":lambda n:f"TZS {int(n or 0):,}"}
+
+@app.route("/")
+def home(): return redirect(url_for("dashboard") if session.get("user_id") else url_for("login"))
+
+@app.route("/login",methods=["GET","POST"])
+def login():
+    if request.method=="POST":
+        with connect() as db: user=db.execute("SELECT * FROM users WHERE username=? AND active=1",(request.form.get("username",""),)).fetchone()
+        if user and check_password_hash(user["password_hash"],request.form.get("password","")):
+            session.clear(); session.permanent=True
+            session.update(user_id=user["id"],username=user["username"],role=user["role"],student_pk=user["student_id"])
+            audit("LOGIN"); return redirect(url_for("dashboard"))
+        flash("Username au password si sahihi","error")
+    return render_template("login.html")
+
+@app.route("/logout")
+@login_required
+def logout():
+    audit("LOGOUT"); session.clear(); return redirect(url_for("login"))
+
+def eligibility(db, sid):
+    year=setting("academic_year"); sem=int(setting("active_semester","1")); limit=int(setting("school_fee","150000"))
+    paid=db.execute("SELECT COALESCE(SUM(p.amount),0) n FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE i.student_id=? AND i.academic_year=? AND i.semester=? AND i.cancelled=0",(sid,year,sem)).fetchone()["n"]
+    debt=db.execute("SELECT COALESCE(SUM(amount-paid),0) n FROM invoices WHERE student_id=? AND cancelled=0",(sid,)).fetchone()["n"]
+    return {"eligible":paid>=limit and debt==0,"paid":paid,"limit":limit,"debt":debt,"year":year,"semester":sem}
+
+@app.route("/dashboard")
+@login_required
+def dashboard():
+    with connect() as db:
+        if session["role"]=="Student":
+            student=db.execute("SELECT * FROM students WHERE id=?",(session["student_pk"],)).fetchone()
+            invoices=db.execute("SELECT * FROM invoices WHERE student_id=? ORDER BY id DESC",(student["id"],)).fetchall()
+            paid=db.execute("SELECT COALESCE(SUM(p.amount),0) n FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE i.student_id=?",(student["id"],)).fetchone()["n"]
+            balance=db.execute("SELECT COALESCE(SUM(amount-paid),0) n FROM invoices WHERE student_id=? AND cancelled=0",(student["id"],)).fetchone()["n"]
+            return render_template("dashboard.html",student=student,invoices=invoices,paid=paid,balance=balance,exam=eligibility(db,student["id"]))
+        stats={k:db.execute(q).fetchone()["n"] for k,q in {"students":"SELECT COUNT(*) n FROM students","invoices":"SELECT COUNT(*) n FROM invoices","paid":"SELECT COALESCE(SUM(amount),0) n FROM payments WHERE date(paid_at)=date('now')","debt":"SELECT COALESCE(SUM(amount-paid),0) n FROM invoices WHERE cancelled=0"}.items()}
+    return render_template("dashboard.html",stats=stats,role=session["role"])
+
+@app.route("/payments")
+@login_required
+def payments():
+    with connect() as db:
+        if session["role"]=="Student": invoices=db.execute("SELECT * FROM invoices WHERE student_id=? ORDER BY id DESC",(session["student_pk"],)).fetchall()
+        elif session["role"] in ("Finance","HOD","Developer"): invoices=db.execute("SELECT i.*,s.student_id sid,s.first_name,s.last_name FROM invoices i JOIN students s ON s.id=i.student_id ORDER BY i.id DESC").fetchall()
+        else: abort(403)
+    return render_template("payments.html",invoices=invoices)
+
+@app.route("/invoices/new",methods=["GET","POST"])
+@login_required
+def create_invoice():
+    if session["role"] not in ("Student","Finance"): abort(403)
+    with connect() as db:
+        students=db.execute("SELECT * FROM students ORDER BY student_id").fetchall()
+        if request.method=="POST":
+            sid=session["student_pk"] if session["role"]=="Student" else int(request.form["student_id"])
+            student=db.execute("SELECT * FROM students WHERE id=?",(sid,)).fetchone()
+            fee=request.form.get("fee_type","School Fee"); sem=int(setting("active_semester","1"))
+            if fee=="School Fee": amount=int(setting("school_fee","150000")); mode="EXACT"
+            elif fee=="Tuition": amount=int(int(setting("annual_tuition","1000000"))*{1:.5,2:.3,3:.2}[sem]); mode="PARTIAL"
+            else: amount=int(request.form.get("amount",0)); mode="EXACT" if fee in ("Carry Fee","Retake Fee","Repeater Fee") else "PARTIAL"
+            if amount<=0: flash("Weka kiasi halali","error"); return render_template("create_invoice.html",students=students)
+            invoice=f"INV-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
+            control=f"99436{secrets.randbelow(10**7):07d}"
+            db.execute("INSERT INTO invoices(invoice_no,control_number,student_id,academic_year,semester,description,fee_type,payment_mode,amount,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (invoice,control,sid,setting("academic_year"),sem,fee,fee,mode,amount,session["user_id"]))
+            audit("CREATE_INVOICE",student["student_id"],invoice); flash(f"Invoice {invoice}; Control Number {control}","success")
+            return redirect(url_for("payments"))
+    return render_template("create_invoice.html",students=students)
+
+def sandbox_payment(payload):
+    if setting("nmb_mode","sandbox")!="sandbox": return jsonify(ok=False,error="Live NMB signature verification is not configured."),401
+    control=str(payload.get("control_number","")); amount=int(payload.get("amount",0) or 0); tx=str(payload.get("transaction_ref") or secrets.token_hex(12))
+    with connect() as db:
+        invoice=db.execute("SELECT * FROM invoices WHERE control_number=? AND cancelled=0",(control,)).fetchone()
+        if not invoice: return jsonify(ok=False,error="Unknown control number"),404
+        if db.execute("SELECT 1 FROM payments WHERE transaction_ref=?",(tx,)).fetchone(): return jsonify(ok=False,error="Duplicate transaction"),409
+        due=invoice["amount"]-invoice["paid"]
+        if amount<=0 or amount>due or (invoice["payment_mode"]=="EXACT" and amount!=due): return jsonify(ok=False,error="Invalid amount or EXACT invoice"),400
+        db.execute("INSERT INTO payments(transaction_ref,invoice_id,control_number,amount,payer,method,paid_at,verified_by,raw_payload) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (tx,invoice["id"],control,amount,payload.get("payer",""),payload.get("method","NMB Sandbox"),payload.get("paid_at") or __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),"SANDBOX",json.dumps(payload)))
+        paid=invoice["paid"]+amount; db.execute("UPDATE invoices SET paid=?,status=? WHERE id=?",(paid,"Paid" if paid==invoice["amount"] else "Partially Paid",invoice["id"]))
+        balance=db.execute("SELECT COALESCE(SUM(amount-paid),0) n FROM invoices WHERE student_id=? AND cancelled=0",(invoice["student_id"],)).fetchone()["n"]
+        pid=db.execute("SELECT id FROM payments WHERE transaction_ref=?",(tx,)).fetchone()["id"]
+        receipt=f"RCT-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
+        db.execute("INSERT INTO receipts(receipt_no,payment_id,balance_after) VALUES(?,?,?)",(receipt,pid,balance)); audit("SANDBOX_PAYMENT",control,receipt)
+        return jsonify(ok=True,receipt_no=receipt,paid=paid,balance=invoice["amount"]-paid,student_balance=balance)
+
+@app.route("/api/nmb/callback",methods=["POST"])
+def nmb_callback(): return sandbox_payment(request.get_json(silent=True) or request.form.to_dict())
+
+@app.route("/sandbox/pay/<int:invoice_id>",methods=["POST"])
+@roles("Student","Finance","Developer")
+def sandbox_pay(invoice_id):
+    with connect() as db:
+        invoice=db.execute("SELECT * FROM invoices WHERE id=?",(invoice_id,)).fetchone()
+        if not invoice: abort(404)
+        if session["role"]=="Student" and invoice["student_id"]!=session["student_pk"]: abort(403)
+        amount=int(request.form.get("amount",invoice["amount"]-invoice["paid"]))
+    result=sandbox_payment({"control_number":invoice["control_number"],"amount":amount,"transaction_ref":"SBX-"+secrets.token_hex(8),"payer":session["username"]})
+    flash("Sandbox payment completed" if result[0].get_json().get("ok") else result[0].get_json().get("error"),"success")
+    return redirect(url_for("payments"))
+
+@app.route("/exam-slip")
+@roles("Student")
+def exam_slip():
+    with connect() as db:
+        student=db.execute("SELECT * FROM students WHERE id=?",(session["student_pk"],)).fetchone(); e=eligibility(db,student["id"])
+        if not e["eligible"]: flash("Hujalipa ada au una deni. Nenda kwa Finance.","error"); return redirect(url_for("dashboard"))
+        exam=db.execute("SELECT * FROM exam_numbers WHERE student_id=? AND academic_year=? AND semester=?",(student["id"],e["year"],e["semester"])).fetchone()
+        if not exam:
+            number=f"NEM-EX-{__import__('datetime').datetime.now().year}-{secrets.randbelow(900000)+100000}"
+            db.execute("INSERT INTO exam_numbers(student_id,academic_year,semester,exam_number,issued_by) VALUES(?,?,?,?,?)",(student["id"],e["year"],e["semester"],number,session["user_id"]))
+            exam=db.execute("SELECT * FROM exam_numbers WHERE student_id=? AND academic_year=? AND semester=?",(student["id"],e["year"],e["semester"])).fetchone(); audit("ISSUE_EXAM_NUMBER",student["student_id"],number)
+    return render_template("exam_slip.html",student=student,exam=exam,eligibility=e)
+
+@app.route("/settings/integrations",methods=["GET","POST"])
+@roles("Developer")
+def settings():
+    keys=["nmb_mode","nmb_merchant_id","nmb_api_key","nmb_api_secret","nmb_account_number","nmb_callback_url","academic_year","active_semester","school_fee","annual_tuition"]
+    if request.method=="POST":
+        with connect() as db:
+            for key in keys:
+                value=request.form.get(key)
+                if value: db.execute("INSERT INTO settings(key,value,updated_by) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by",(key,value,session["user_id"]))
+            audit("UPDATE_SETTINGS","integrations")
+        flash("Settings saved","success"); return redirect(url_for("settings"))
+    return render_template("settings_integrations.html",vals={k:setting(k) for k in keys})
+
+@app.route("/settings/test-nmb",methods=["POST"])
+@roles("Developer")
+def test_nmb():
+    if setting("nmb_mode","sandbox")=="sandbox": return jsonify(ok=True,status="Sandbox ready",message="Local simulator only; no live NMB connection verified.")
+    return jsonify(ok=False,message="Official NMB API contract and credentials required."),400
+
+@app.route("/admin/students",methods=["GET","POST"])
+@roles("Finance","Academic","HOD","Developer")
+def students():
+    with connect() as db:
+        if request.method=="POST":
+            f=request.form
+            duplicate=db.execute("SELECT * FROM students WHERE lower(first_name)=lower(?) AND lower(last_name)=lower(?) AND dob=? AND phone=?",(f["first_name"],f["last_name"],f.get("dob"),f.get("phone"))).fetchone()
+            if duplicate: flash("Possible duplicate: "+duplicate["student_id"],"error")
+            else:
+                n=db.execute("SELECT COUNT(*) n FROM students WHERE student_id LIKE ?",(f"NEM/{__import__('datetime').datetime.now().year}/%",)).fetchone()["n"]+1; sid=f"NEM/{__import__('datetime').datetime.now().year}/{n:03d}"
+                db.execute("INSERT INTO students(student_id,first_name,middle_name,last_name,dob,phone,email,programme,study_year,semester,category,gender,address,guardian,admission_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(sid,f["first_name"],f.get("middle_name"),f["last_name"],f.get("dob"),f.get("phone"),f.get("email"),f["programme"],int(f.get("study_year",1)),int(f.get("semester",1)),f.get("category","Private"),f.get("gender"),f.get("address"),f.get("guardian"),f.get("admission_date"))); audit("REGISTER_STUDENT",sid); flash("Registered "+sid,"success")
+        rows=db.execute("SELECT * FROM students ORDER BY id DESC").fetchall()
+    return render_template("profile.html",student=None,students=rows)
+
+@app.route("/requests",methods=["GET","POST"])
+@login_required
+def requests_page():
+    if session["role"] not in ("Student","HOD","Developer"): abort(403)
+    with connect() as db:
+        if request.method=="POST" and session["role"]=="Student":
+            db.execute("INSERT INTO requests(student_id,request_type,details) VALUES(?,?,?)",(session["student_pk"],request.form["request_type"],request.form.get("details",""))); audit("SUBMIT_REQUEST",request.form["request_type"])
+        rows=db.execute("SELECT * FROM requests WHERE student_id=? ORDER BY id DESC",(session["student_pk"],)).fetchall() if session["role"]=="Student" else db.execute("SELECT * FROM requests ORDER BY id DESC").fetchall()
+    return render_template("requests.html",rows=rows)
+
+@app.route("/audit")
+@roles("HOD","Developer")
+def audit_page():
+    with connect() as db: rows=db.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 500").fetchall()
+    return render_template("reports.html",rows=rows,audit=True)
+
+@app.route("/reports")
+@roles("Finance","HOD","Developer")
+def reports():
+    with connect() as db: rows=db.execute("SELECT s.student_id,s.first_name,s.last_name,s.programme,COALESCE(SUM(i.amount),0) invoiced,COALESCE(SUM(i.paid),0) paid,COALESCE(SUM(i.amount-i.paid),0) balance FROM students s LEFT JOIN invoices i ON i.student_id=s.id AND i.cancelled=0 GROUP BY s.id").fetchall()
+    return render_template("reports.html",rows=rows)
+
+@app.route("/profile")
+@login_required
+def profile():
+    with connect() as db: student=db.execute("SELECT * FROM students WHERE id=?",(session["student_pk"],)).fetchone() if session["role"]=="Student" else None
+    return render_template("profile.html",student=student)
+
+@app.errorhandler(403)
+def forbidden(e): return render_template("error.html",code=403,message="Huna ruhusa ya ukurasa huu."),403
+@app.errorhandler(404)
+def missing(e): return render_template("error.html",code=404,message="Ukurasa haujapatikana."),404
+
+if __name__=="__main__":
+    seed()
+    app.run(host=os.environ.get("HOST","127.0.0.1"),port=int(os.environ.get("PORT","5000")))
