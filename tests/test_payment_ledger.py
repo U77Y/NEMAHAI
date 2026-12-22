@@ -51,6 +51,20 @@ class StudentPaymentLedgerTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) n FROM payments").fetchone()["n"],3)
             self.assertEqual(db.execute("SELECT COUNT(*) n FROM receipts").fetchone()["n"],3)
 
+    def test_crdb_callback_only_processes_crdb_invoice(self):
+        with connect() as db:
+            sid=db.execute("SELECT id FROM students ORDER BY id LIMIT 1").fetchone()["id"]
+            db.execute("""INSERT INTO invoices(invoice_no,control_number,student_id,academic_year,semester,
+                description,fee_type,payment_mode,amount,bank_code) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                ("INV-CRDB-1","CRDB-CN-0001",sid,"2026/2027",1,"SUPP","SUPP","PARTIAL",80000,"CRDB"))
+            crdb_invoice=db.execute("SELECT * FROM invoices WHERE invoice_no='INV-CRDB-1'").fetchone()
+        with app.test_request_context("/test-crdb"):
+            result,status=process_student_payment({"control_number":crdb_invoice["control_number"],
+                "amount":30000,"transaction_ref":"CRDB-TX-001","payer":"UAT User"},"CRDB")
+        self.assertEqual(status,200)
+        self.assertEqual(result["bank_code"],"CRDB")
+        self.assertEqual(result["balance"],50000)
+
     def test_duplicate_transaction_reference_is_idempotently_rejected(self):
         self.assertEqual(self.pay(25000,"DUPLICATE")[1],200)
         self.assertEqual(self.pay(25000,"DUPLICATE")[1],409)
