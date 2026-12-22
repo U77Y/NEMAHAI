@@ -1,4 +1,4 @@
-import os, secrets
+import os, secrets, json
 from datetime import timedelta
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, abort
@@ -45,6 +45,13 @@ def seed():
             for username, role in [("student1","Student"),("finance1","Finance"),("academic1","Academic"),("hod1","HOD"),("dev1","Developer")]:
                 db.execute("INSERT INTO users(username,password_hash,role,student_id) VALUES(?,?,?,?)",
                            (username,generate_password_hash("123456"),role,sid if role=="Student" else None))
+        bootstrap_password=os.environ.get("NEMAHAI_SUPERADMIN_PASSWORD")
+        if bootstrap_password and not db.execute("SELECT 1 FROM users WHERE role='Super Admin' LIMIT 1").fetchone():
+            db.execute("INSERT OR IGNORE INTO users(username,password_hash,role) VALUES(?,?,?)",
+                       ("superadmin",generate_password_hash(bootstrap_password),"Super Admin"))
+            user=db.execute("SELECT id FROM users WHERE username='superadmin'").fetchone()
+            role=db.execute("SELECT id FROM roles WHERE code='SUPER_ADMIN'").fetchone()
+            if user and role: db.execute("INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)",(user["id"],role["id"]))
 
 @app.context_processor
 def common():
@@ -60,7 +67,7 @@ def login():
         with connect() as db: user=db.execute("SELECT * FROM users WHERE username=? AND active=1",(request.form.get("username",""),)).fetchone()
         if user and check_password_hash(user["password_hash"],request.form.get("password","")):
             session.clear(); session.permanent=True
-            session.update(user_id=user["id"],username=user["username"],role=user["role"],student_pk=user["student_id"])
+            session.update(user_id=user["id"],username=user["username"],role=user["role"],student_pk=user["student_id"],department_id=user["department_id"],staff_id=user["staff_id"])
             audit("LOGIN"); return redirect(url_for("dashboard"))
         flash("Username au password si sahihi","error")
     return render_template("login.html")
@@ -231,6 +238,137 @@ def reports():
 def profile():
     with connect() as db: student=db.execute("SELECT * FROM students WHERE id=?",(session["student_pk"],)).fetchone() if session["role"]=="Student" else None
     return render_template("profile.html",student=student)
+
+
+# ---------- Institutional identity, departments and staff ----------
+SAFE_STAFF_ROLES = [
+    "Administration Officer", "Department HOD", "Admissions / Registrar",
+    "Finance Accountant", "Academic Officer", "Examination Officer", "Lecturer",
+    "HR Officer", "Procurement Officer", "Stores Officer", "Library Officer",
+    "Student Welfare Officer", "ICT Officer", "Quality Assurance Officer"
+]
+
+def link_user_role(db, user_id, role_name):
+    role = db.execute("SELECT id FROM roles WHERE name=? OR code=?", (role_name, role_name)).fetchone()
+    if role:
+        db.execute("INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)", (user_id, role["id"]))
+
+@app.route("/admin/users", methods=["GET", "POST"])
+@roles("Super Admin", "Institution Owner", "System Administrator")
+def user_management():
+    actor = session["role"]
+    with connect() as db:
+        if request.method == "POST":
+            username = request.form.get("username", "").strip()
+            password = request.form.get("password", "")
+            role_name = request.form.get("role", "").strip()
+            department_id = request.form.get("department_id") or None
+            staff_id = request.form.get("staff_id") or None
+            allowed = SAFE_STAFF_ROLES + ["Student"]
+            if actor == "Super Admin":
+                allowed += ["Institution Owner", "System Administrator"]
+            elif actor == "Institution Owner":
+                allowed += ["System Administrator"]
+            if not username or len(password) < 10 or role_name not in allowed:
+                flash("Username, role halali na password yenye angalau herufi 10 vinahitajika.", "error")
+            else:
+                try:
+                    cur = db.execute("INSERT INTO users(username,password_hash,role,department_id,staff_id) VALUES(?,?,?,?,?)",
+                                     (username, generate_password_hash(password), role_name, department_id, staff_id))
+                    link_user_role(db, cur.lastrowid, role_name)
+                    audit("CREATE_USER", username, f"role={role_name}; department_id={department_id}")
+                    flash("User account created successfully.", "success")
+                except Exception:
+                    flash("Account haikuundwa. Hakikisha username haijatumika na department/staff ni sahihi.", "error")
+        users = db.execute("""SELECT u.id,u.username,u.role,u.active,d.name department,
+                              s.staff_no,s.first_name,s.last_name
+                              FROM users u LEFT JOIN departments d ON d.id=u.department_id
+                              LEFT JOIN staff_profiles s ON s.id=u.staff_id ORDER BY u.id DESC""").fetchall()
+        departments = db.execute("SELECT id,code,name,status FROM departments ORDER BY name").fetchall()
+        staff = db.execute("SELECT id,staff_no,first_name,last_name FROM staff_profiles ORDER BY last_name").fetchall()
+    return render_template("admin_users.html", users=users, departments=departments, staff=staff, staff_roles=SAFE_STAFF_ROLES)
+
+@app.route("/admin/departments", methods=["GET", "POST"])
+@roles("Super Admin", "System Administrator")
+def department_management():
+    with connect() as db:
+        if request.method == "POST":
+            code = request.form.get("code", "").strip().upper()
+            name = request.form.get("name", "").strip()
+            if not code or not name:
+                flash("Department code na name zinahitajika.", "error")
+            else:
+                try:
+                    db.execute("INSERT INTO departments(code,name,description,status) VALUES(?,?,?,'Proposed')",
+                               (code, name, request.form.get("description", "").strip()))
+                    audit("CREATE_DEPARTMENT", code, name)
+                    flash("Department added as Proposed. Confirm it with NEMAHAI before activating.", "success")
+                except Exception:
+                    flash("Department code tayari ipo au taarifa si sahihi.", "error")
+        rows = db.execute("SELECT * FROM departments ORDER BY name").fetchall()
+    return render_template("admin_departments.html", departments=rows)
+
+@app.route("/admin/departments/<int:department_id>/status", methods=["POST"])
+@roles("Super Admin", "System Administrator")
+def department_status(department_id):
+    status = request.form.get("status", "")
+    if status not in ("Proposed", "Active", "Inactive"):
+        abort(400)
+    with connect() as db:
+        dept = db.execute("SELECT * FROM departments WHERE id=?", (department_id,)).fetchone()
+        if not dept: abort(404)
+        db.execute("UPDATE departments SET status=? WHERE id=?", (status, department_id))
+        audit("UPDATE_DEPARTMENT_STATUS", dept["code"], f"{dept['status']} -> {status}")
+    flash("Department status updated.", "success")
+    return redirect(url_for("department_management"))
+
+@app.route("/admin/staff", methods=["GET", "POST"])
+@roles("Super Admin", "Institution Owner", "System Administrator", "HR Officer")
+def staff_management():
+    with connect() as db:
+        departments = db.execute("SELECT id,code,name FROM departments WHERE status='Active' ORDER BY name").fetchall()
+        if request.method == "POST":
+            f = request.form
+            required = [f.get("staff_no","").strip(), f.get("first_name","").strip(),
+                        f.get("last_name","").strip(), f.get("position","").strip()]
+            if not all(required):
+                flash("Staff number, first name, last name na position vinahitajika.", "error")
+            else:
+                user_id = None
+                username = f.get("username", "").strip()
+                password = f.get("password", "")
+                account_role = f.get("account_role", "")
+                if username or password:
+                    if not username or len(password) < 10 or account_role not in SAFE_STAFF_ROLES:
+                        flash("Kwa account: weka username, password ya angalau herufi 10 na role isiyo privileged.", "error")
+                        return render_template("admin_staff.html", departments=departments, staff=[], staff_roles=SAFE_STAFF_ROLES)
+                    if db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                        flash("Username tayari imetumika.", "error")
+                        return redirect(url_for("staff_management"))
+                    cur = db.execute("INSERT INTO users(username,password_hash,role,department_id) VALUES(?,?,?,?)",
+                                     (username, generate_password_hash(password), account_role, f.get("department_id") or None))
+                    user_id = cur.lastrowid
+                    link_user_role(db, user_id, account_role)
+                try:
+                    db.execute("""INSERT INTO staff_profiles(staff_no,first_name,middle_name,last_name,email,phone,
+                                  department_id,position,qualification,employment_status,campus,user_id)
+                                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                               (required[0], required[1], f.get("middle_name","").strip(), required[2],
+                                f.get("email","").strip(), f.get("phone","").strip(), f.get("department_id") or None,
+                                required[3], f.get("qualification","").strip(), f.get("employment_status","Active"),
+                                f.get("campus","").strip(), user_id))
+                    staff_row = db.execute("SELECT id FROM staff_profiles WHERE staff_no=?", (required[0],)).fetchone()
+                    if user_id:
+                        db.execute("UPDATE users SET staff_id=? WHERE id=?", (staff_row["id"], user_id))
+                    audit("REGISTER_STAFF", required[0], f"position={required[3]}; account={username or 'none'}")
+                    flash("Staff profile registered.", "success")
+                except Exception:
+                    if user_id: db.execute("DELETE FROM users WHERE id=?", (user_id,))
+                    flash("Staff haijasajiliwa. Staff number inaweza kuwa imetumika.", "error")
+        rows = db.execute("""SELECT s.*,d.name department,u.username FROM staff_profiles s
+                             LEFT JOIN departments d ON d.id=s.department_id
+                             LEFT JOIN users u ON u.id=s.user_id ORDER BY s.id DESC""").fetchall()
+    return render_template("admin_staff.html", departments=departments, staff=rows, staff_roles=SAFE_STAFF_ROLES)
 
 @app.errorhandler(403)
 def forbidden(e): return render_template("error.html",code=403,message="Huna ruhusa ya ukurasa huu."),403
