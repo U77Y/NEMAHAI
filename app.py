@@ -481,6 +481,7 @@ import sys
 sys.modules.setdefault("app", sys.modules[__name__])
 import catalog_routes  # registers additive P1 course catalogue routes
 import finance_routes  # registers encrypted NMB/CRDB finance configuration
+import bank_uat  # registers isolated internal bank UAT simulator
 
 if __name__=="__main__":
     seed()
