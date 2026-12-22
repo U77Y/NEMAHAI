@@ -22,7 +22,7 @@ The sandbox callback simulates payment confirmation. It is not connected to NMB 
 Role-based login, student registry with duplicate warning, academic year/semester and fee settings, School Fee and 50/30/20 tuition invoice creation, partial/exact invoice modes, sandbox payment processing, receipt records, exam eligibility and exam slip, finance summary reports, student requests, developer integration settings and audit logging.
 
 ## Not yet production-complete
-The current baseline is not the full institutional SIMS yet. Complete course catalogue/registration, academic result entry and approval, detailed receipt browsing/printing, fee carry-forward/credit allocation, NACTVET/NHIF integrations, accommodation, HR, procurement, stores, library, graduation/clearance workflows, encrypted API-secret storage, CSRF protection, full test suite and production deployment controls still require implementation and verification.
+The current baseline is not the full institutional SIMS yet. Complete course catalogue/registration, academic result entry and approval, detailed receipt browsing/printing, fee carry-forward/credit allocation, NACTVET/NHIF integrations, accommodation, HR, procurement, stores, library, graduation/clearance workflows, live bank payment integration, complete academic workflows, full test coverage and production deployment controls still require implementation and verification.
 
 ## Secure bank configuration (foundation)
 
