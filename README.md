@@ -44,3 +44,16 @@ $env:NEMAHAI_CREDENTIALS_KEY = "PASTE_GENERATED_KEY_HERE"
 **Important:** keep this key outside GitHub and the database, store a protected offline backup, and use the same key after every restart. If the key is lost, encrypted credentials cannot be recovered. Do not paste real bank credentials into GitHub, Colab notebooks, or chat.
 
 This is configuration storage only. It does **not** connect to NMB/CRDB, verify bank signatures, create real control numbers, or accept live payments. Live mode must remain unused until the official bank API specifications, credentials, callback authentication/signature verification, idempotency rules and end-to-end bank testing are completed.
+
+
+## Internal bank UAT simulator (development only)
+
+The Admin navigation includes **Bank UAT Simulator**. It creates isolated fake-student cases in separate `bank_uat_cases`, `bank_uat_transactions` and `bank_uat_events` tables. These records do not enter the real student invoice/payment/receipt tables.
+
+Current internal routing rules:
+- NMB: Admission Fee, School Fee, Tuition.
+- CRDB: Other Fee(s), SUPP, Carry Fee.
+
+The simulator supports multiple instalments against one unchanged UAT control number, partial balances, closure at zero balance, rejection of overpayments and closed numbers, and duplicate transaction-reference protection. UAT database schema version 3 is additive and creates a verified SQLite backup before migration.
+
+**This simulator is not a bank API integration and does not certify NMB/CRDB UAT.** The production invoice/payment ledger and bank callback integration still require separate implementation, official bank API specifications, callback authentication/signature rules and end-to-end bank testing. Keep live mode disabled until those requirements are met.
