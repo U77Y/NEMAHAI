@@ -204,6 +204,9 @@ class CMISEndToEnd(unittest.TestCase):
             inv=db.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 1").fetchone()
         self.assertIsNotNone(inv)
         self.assertEqual(inv["bank_code"], "NMB")
+        self.client.post("/invoices/new",data={"fee_type":"School Fee"},follow_redirects=True)
+        with models.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) n FROM invoices WHERE student_id=? AND fee_type='School Fee' AND status!='Paid'",(inv["student_id"],)).fetchone()["n"],1)
         r=self.client.post(f"/sandbox/pay/{inv['id']}",data={"amount":inv["amount"]},follow_redirects=True)
         self.assertEqual(r.status_code,200)
         r=self.client.get("/exam-slip")
