@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Finance · Bank Configuration</h1>
+<p>Weka credentials za NMB kwa tuition/admission/school fees na CRDB kwa Other Fees. Hapa tunahifadhi configuration tu; hakuna live payment inayotumwa benki.</p>
+{% for bank in banks %}
+<section class="card">
+  <h2>{{ bank.bank_code }} · {{ 'Enabled' if bank.enabled else 'Disabled' }}</h2>
+  <p>Mode: {{ bank.mode }} · API key: {{ 'Saved' if bank.api_key_set else 'Not set' }} · API secret: {{ 'Saved' if bank.api_secret_set else 'Not set' }}</p>
+  <form method="post" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="bank_code" value="{{ bank.bank_code }}">
+    <label>Mode<select name="mode"><option value="sandbox" {% if bank.mode=='sandbox' %}selected{% endif %}>Sandbox</option><option value="live" {% if bank.mode=='live' %}selected{% endif %}>Live (disabled until verified)</option></select></label>
+    <label>Merchant ID<input name="merchant_id" autocomplete="off" placeholder="{{ 'Leave blank to keep saved value' if bank.merchant_id_set else 'Merchant ID' }}"></label>
+    <label>API Key<input name="api_key" type="password" autocomplete="new-password" placeholder="{{ 'Leave blank to keep saved value' if bank.api_key_set else 'API Key' }}"></label>
+    <label>API Secret<input name="api_secret" type="password" autocomplete="new-password" placeholder="{{ 'Leave blank to keep saved value' if bank.api_secret_set else 'API Secret' }}"></label>
+    <label>Base URL<input name="base_url" type="url" value="{{ bank.base_url }}" placeholder="https://api.bank.example"></label>
+    <label>Callback URL<input name="callback_url" type="url" value="{{ bank.callback_url }}" placeholder="https://your-college-domain.example/callback"></label>
+    <label>Account / Collection Account<input name="account" autocomplete="off" placeholder="{{ 'Leave blank to keep saved value' if bank.account_set else 'Account number' }}"></label>
+    <label><input type="checkbox" name="enabled" value="yes" {% if bank.enabled %}checked{% endif %}> Enable configuration (does not enable live transactions)</label>
+    <button type="submit">SAVE {{ bank.bank_code }} CONFIGURATION</button>
+  </form>
+  <p>Last updated: {{ bank.updated_at or 'Not yet saved' }}</p>
+</section>
+{% endfor %}
+<p><strong>Security:</strong> Merchant ID, API key, API secret and account number are encrypted at rest. They are never displayed back in this form. Keep NEMAHAI_CREDENTIALS_KEY outside GitHub and back it up securely.</p>
+{% endblock %}
